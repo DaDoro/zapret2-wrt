@@ -397,6 +397,7 @@ jobs:
           cp -r feed/ipk site/ipk
           cp -r feed/presets site/presets
           cp feed/index.html site/feeds.html
+          (cd site && find apk ipk -type f && printf 'feeds.html\n') | LC_ALL=C sort > site/pages-feeds.txt
 
       - name: Configure GitHub Pages
         if: steps.release_check.outputs.skip != 'true'

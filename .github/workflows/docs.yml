@@ -62,6 +62,41 @@ jobs:
           fi
           rmdir site/presets 2>/dev/null || true
 
+      - name: Preserve APK/IPK feeds from live GitHub Pages (best-effort)
+        run: |
+          set -euo pipefail
+          OWNER_LC="$(printf '%s' "${GITHUB_REPOSITORY%%/*}" | tr '[:upper:]' '[:lower:]')"
+          REPO_NAME="${GITHUB_REPOSITORY#*/}"
+          PAGES_BASE="https://${OWNER_LC}.github.io/${REPO_NAME}"
+          MANIFEST="$(mktemp)"
+          trap 'rm -f "$MANIFEST"' EXIT
+
+          if ! curl -fsSL "${PAGES_BASE}/pages-feeds.txt" -o "$MANIFEST"; then
+            echo "pages-feeds.txt not found on ${PAGES_BASE}; skipping APK/IPK feed preservation."
+            exit 0
+          fi
+
+          count=0
+          while IFS= read -r rel || [ -n "$rel" ]; do
+            [ -n "$rel" ] || continue
+            case "$rel" in
+              *..*)
+                echo "WARNING: skipping unsafe path in pages-feeds.txt: $rel" >&2
+                continue
+                ;;
+            esac
+            if [[ ! "$rel" =~ ^(apk|ipk)/[A-Za-z0-9._/-]+$ ]] && [ "$rel" != "feeds.html" ]; then
+              echo "WARNING: skipping unexpected path in pages-feeds.txt: $rel" >&2
+              continue
+            fi
+            mkdir -p "site/$(dirname "$rel")"
+            curl -fsSL "${PAGES_BASE}/${rel}" -o "site/${rel}"
+            count=$((count + 1))
+          done < "$MANIFEST"
+
+          cp "$MANIFEST" site/pages-feeds.txt
+          echo "Preserved ${count} feed file(s) from ${PAGES_BASE}."
+
       - uses: actions/configure-pages@v5
 
       - uses: actions/upload-pages-artifact@v3
