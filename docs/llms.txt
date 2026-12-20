@@ -1,0 +1,41 @@
+# zapret2-wrt
+
+> Нативный пакет OpenWrt для `bol-van/zapret2` (`nfqws2` v1.0.9 + Lua) с конвертером и валидатором стратегий `Flowseal/zapret-discord-youtube` v2.0+, веб-интерфейсом LuCI (RU/EN), встроенным тестером стратегий и открытым `ubus` API. Поддерживает OpenWrt 23.05 / 24.10 (`.ipk` / `opkg`) и 25.12+ (`.apk` / `apk`) с `fw4` (`nftables`).
+
+Установка одной командой по SSH на OpenWrt (`ssh root@192.168.1.1`):
+
+```sh
+uclient-fetch -qO /tmp/install.sh https://raw.githubusercontent.com/DaDoro/zapret2-wrt/main/scripts/install.sh && sh /tmp/install.sh --add-feed
+```
+
+Основные ссылки:
+
+- GitHub: https://github.com/DaDoro/zapret2-wrt
+- Releases (APK / IPK / SHA256SUMS): https://github.com/DaDoro/zapret2-wrt/releases
+- Документация: https://dadoro.github.io/zapret2-wrt/
+- Changelog: https://github.com/DaDoro/zapret2-wrt/blob/main/CHANGELOG.md
+- Лицензия: MIT
+
+Ключевые факты и замеры (Xiaomi Mi Router 4A Gigabit v1, `ramips/mt7621`, `mipsel_24kc`, 16 MB flash / 128 MB RAM, OpenWrt 25.12.5, 1 Gbps IPoE):
+
+- Текущий релиз: `v1.0.0` (`1.0.0-r1`).
+- Движок: `bol-van/zapret2` (`nfqws2` v1.0.9 + Lua). Пресеты: `Flowseal/zapret-discord-youtube` v2.0+.
+- Единственная обязательная зависимость ядра: `kmod-nft-queue` (без `python`, `jq`, `bash` и обязательного `curl`).
+- 11 архитектур OpenWrt: `mipsel_24kc`, `mips_24kc`, `aarch64_cortex-a53`, `aarch64_cortex-a72`, `aarch64_cortex-a76`, `aarch64_generic`, `arm_cortex-a7`, `arm_cortex-a9`, `arm_cortex-a15_neon-vfpv4`, `x86_64`, `riscv64_generic` + `luci-app-zapret2-wrt` (`noarch` / `all`).
+- Размер `zapret2-wrt` (`mipsel_24kc`): 471.7 KiB `.apk` / 470.5 KiB `.ipk` (бюджет ≤ 700 KiB).
+- Размер `luci-app-zapret2-wrt` (`noarch` / `all`): 64.0 KiB `.apk` / 64.5 KiB `.ipk` (бюджет ≤ 70 KiB).
+- Память RSS `nfqws2`: ~1.4–1.9 MiB. RAM в простое для UI / API / хуков: 0 B.
+- Speedtest с `flowoffload=hardware`: ~900 Mbps на канале 1 Gbps IPoE.
+- Кейс МТС YouTube: `general_ALT13` + `youtube_ws=disabled` = 5/5 (против 3/5 с `tls_reset` на `googlevideo.com` при включённом `youtube_ws`).
+- Zero-Brick надёжность: `procd` respawn, обязательный `nfqws2 --dry-run`, атомарный `apply` со снимком `last-good/` и автоматическим `rollback`, детекция и фикс `fw4_offload_conflict` в 1 клик.
+- Автоматизация: 34 метода `ubus` (16 чтения + 18 записи), CLI `zapret2-ctl`, `/var/run/zapret2/status.json` (`schema: 1`), `ubus send zapret2.event`, хуки `/etc/zapret2-wrt/hooks.d/*.sh`, опциональный cron Watchdog.
+
+## Документация
+
+- [Главная](https://dadoro.github.io/zapret2-wrt/): обзор возможностей, замеры на MT7621, быстрая установка и ссылки на разделы.
+- [Установка](https://dadoro.github.io/zapret2-wrt/install/): `scripts/install.sh` (`apk`/`opkg`, `--no-luci`, `--add-feed`, `--dry-run`), feed-репозитории, ручная установка и 11 архитектур.
+- [LuCI и тестер стратегий](https://dadoro.github.io/zapret2-wrt/luci/): 5 вкладок веб-интерфейса (RU/EN), отложенное применение, режимы тестера, кейс YouTube на МТС, списки и исключения LAN.
+- [Миграция](https://dadoro.github.io/zapret2-wrt/MIGRATION/): безопасный переход с `remittor/zapret-openwrt` с бэкапом, переносом доменов и откатом.
+- [API и хуки](https://dadoro.github.io/zapret2-wrt/INTEGRATION/): Pull API (`schema: 1`), 34 метода `ubus`, Push-хуки `hooks.d/` (Telegram, Home Assistant, logger), события `ubus` и Watchdog.
+- [CLI и UCI](https://dadoro.github.io/zapret2-wrt/cli/): справочник команд `zapret2-ctl`, схема `/etc/config/zapret2`, расположение файлов и сохранение при `sysupgrade`.
+- [FAQ](https://dadoro.github.io/zapret2-wrt/FAQ/): `fw4_offload_conflict`, YouTube `tls_reset`, Windows TCP Timestamps, 16 MiB flash, исключения LAN, `sysupgrade`, откат и обновления пресетов.

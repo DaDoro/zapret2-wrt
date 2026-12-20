@@ -1,0 +1,89 @@
+#!/bin/sh /etc/rc.common
+
+USE_PROCD=1
+START=95
+STOP=15
+
+Z2_SHARE_DIR="${Z2_SHARE_DIR:-/usr/share/zapret2-wrt}"
+Z2_LIB_DIR="${Z2_SHARE_DIR}/lib"
+
+[ -r "${Z2_LIB_DIR}/common.sh" ] && . "${Z2_LIB_DIR}/common.sh"
+[ -r "${Z2_LIB_DIR}/nft.sh" ] && . "${Z2_LIB_DIR}/nft.sh"
+[ -r "${Z2_LIB_DIR}/status.sh" ] && . "${Z2_LIB_DIR}/status.sh"
+[ -r "${Z2_LIB_DIR}/hooks.sh" ] && . "${Z2_LIB_DIR}/hooks.sh"
+
+start_service() {
+	enabled="$(z2_uci_get main enabled 0)"
+	if [ "$enabled" != "1" ]; then
+		z2_log info "service disabled (main.enabled=$enabled)"
+		return 0
+	fi
+
+	# Conflict guard against active legacy bol-van/zapret (ignore empty leftover sets after stop)
+	if pidof nfqws >/dev/null 2>&1 || nft list table inet zapret 2>/dev/null | grep -q '^[[:space:]]*chain '; then
+		z2_log err "legacy zapret (nfqws/active table inet zapret) is active; stop it first"
+		return 1
+	fi
+
+	if [ ! -r "${Z2_RUN_DIR}/args.conf" ] || [ ! -r "${Z2_RUN_DIR}/ports.env" ]; then
+		/usr/bin/zapret2-ctl render || return 1
+	fi
+
+	ACTIVE_FAKE_DISCORD=""
+	ACTIVE_FAKE_GAME=""
+	if [ -r "${Z2_RUN_DIR}/ports.env" ]; then
+		. "${Z2_RUN_DIR}/ports.env"
+	fi
+	[ -n "$ACTIVE_FAKE_DISCORD" ] || ACTIVE_FAKE_DISCORD="$(z2_uci_get flowseal active_fake_discord ACTIVE_DISCORD_UDP)"
+	[ -n "$ACTIVE_FAKE_GAME" ] || ACTIVE_FAKE_GAME="$(z2_uci_get flowseal active_fake_game ACTIVE_GAME_UDP)"
+
+	procd_open_instance nfqws2
+	procd_set_param command "$Z2_NFQWS2" "@${Z2_RUN_DIR}/args.conf"
+	procd_set_param env \
+		ZAPRET2_ACTIVE_DISCORD="$ACTIVE_FAKE_DISCORD" \
+		ZAPRET2_ACTIVE_GAME="$ACTIVE_FAKE_GAME" \
+		ZAPRET2_FAKES_USER_DIR="${Z2_ETC_DIR}/fakes" \
+		ZAPRET2_FAKES_PRESET_DIR="${Z2_ETC_DIR}/presets/fakes" \
+		ZAPRET2_FAKES_SYS_DIR="${Z2_SHARE_DIR}/fakes"
+	procd_set_param respawn 3600 5 5
+	procd_set_param file "${Z2_RUN_DIR}/args.conf"
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+
+	z2_nft_start "${Z2_RUN_DIR}/ports.env" || return 1
+
+	if [ "${Z2_SUPPRESS_INIT_EVENT:-0}" != "1" ]; then
+		if command -v z2_emit_event >/dev/null 2>&1; then
+			z2_emit_event started boot_or_start
+		else
+			z2_record_event started boot_or_start
+			if command -v z2_status_json >/dev/null 2>&1; then
+				z2_status_json >/dev/null 2>&1 || true
+			fi
+		fi
+	fi
+}
+
+stop_service() {
+	z2_nft_stop
+	if [ "${Z2_SUPPRESS_INIT_EVENT:-0}" != "1" ]; then
+		if command -v z2_emit_event >/dev/null 2>&1; then
+			z2_emit_event stopped stop
+		else
+			z2_record_event stopped stop
+			if command -v z2_status_json >/dev/null 2>&1; then
+				z2_status_json >/dev/null 2>&1 || true
+			fi
+		fi
+	fi
+}
+
+reload_service() {
+	stop
+	start
+}
+
+service_triggers() {
+	procd_add_reload_trigger "zapret2" "firewall"
+}

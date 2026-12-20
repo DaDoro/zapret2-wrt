@@ -1,0 +1,248 @@
+name: Presets Sync
+
+on:
+  schedule:
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Rebuild and republish presets-latest even if Flowseal commit is unchanged'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: presets-sync
+  cancel-in-progress: false
+
+jobs:
+  sync-presets:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Shallow clone Flowseal/zapret-discord-youtube
+        id: flowseal
+        run: |
+          set -euo pipefail
+          FLOWSEAL_DIR="$RUNNER_TEMP/flowseal"
+          rm -rf "$FLOWSEAL_DIR"
+          git clone --depth 1 https://github.com/Flowseal/zapret-discord-youtube.git "$FLOWSEAL_DIR"
+          FULL_SHA="$(git -C "$FLOWSEAL_DIR" rev-parse HEAD)"
+          SHORT_SHA="$(git -C "$FLOWSEAL_DIR" rev-parse --short=12 HEAD)"
+          echo "Flowseal HEAD: ${FULL_SHA} (${SHORT_SHA})"
+          echo "dir=$FLOWSEAL_DIR" >> "$GITHUB_OUTPUT"
+          echo "commit=${FULL_SHA}" >> "$GITHUB_OUTPUT"
+          echo "short_commit=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Compare against published presets-latest manifest
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FLOWSEAL_COMMIT: ${{ steps.flowseal.outputs.commit }}
+          INPUT_FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          MANIFEST_PATH="$RUNNER_TEMP/current-manifest.json"
+          rm -f "$MANIFEST_PATH"
+
+          if gh release download presets-latest --pattern manifest.json --output "$MANIFEST_PATH" 2>/dev/null; then
+            CURRENT_COMMIT="$(python - "$MANIFEST_PATH" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          print((data.get("upstream_commit") or "").strip())
+          PY
+            )"
+            echo "Published upstream_commit: ${CURRENT_COMMIT:-<empty>}"
+            if [ -n "$CURRENT_COMMIT" ] && [[ "$FLOWSEAL_COMMIT" == "$CURRENT_COMMIT"* ]]; then
+              echo "Flowseal presets are already up to date at ${CURRENT_COMMIT}."
+              if [ "$INPUT_FORCE" != "true" ]; then
+                echo "skip=true" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              echo "Proceeding with rebuild because force=true."
+            fi
+          else
+            echo "No existing presets-latest manifest.json found; will build and publish."
+          fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+
+      - name: Download and verify latest bol-van/zapret2 x86_64 nfqws2 and Lua files
+        id: zapret2
+        if: steps.check.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          WORKDIR="$RUNNER_TEMP/zapret2"
+          mkdir -p "$WORKDIR/extract" "$WORKDIR/lua"
+
+          TAG="$(python - <<'PY'
+          import json
+          import os
+          import urllib.request
+
+          url = "https://api.github.com/repos/bol-van/zapret2/releases/latest"
+          req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json"})
+          token = os.environ.get("GH_TOKEN")
+          if token:
+              req.add_header("Authorization", f"Bearer {token}")
+          with urllib.request.urlopen(req, timeout=30) as resp:
+              data = json.load(resp)
+          tag = (data.get("tag_name") or "").strip()
+          if not tag:
+              raise SystemExit("ERROR: Could not resolve latest bol-van/zapret2 tag")
+          print(tag)
+          PY
+          )"
+          echo "Using zapret2 release tag: ${TAG}"
+
+          BASE_URL="https://github.com/bol-van/zapret2/releases/download/${TAG}"
+          TARBALL="zapret2-${TAG}-openwrt-embedded.tar.gz"
+          curl -fSL --retry 3 -o "$WORKDIR/$TARBALL" "${BASE_URL}/${TARBALL}"
+          curl -fSL --retry 3 -o "$WORKDIR/sha256sum.txt" "${BASE_URL}/sha256sum.txt"
+
+          tar -tzf "$WORKDIR/$TARBALL" > "$WORKDIR/tar_list.txt"
+          NFQWS_MEMBER="$(grep -E '(^|/)binaries/linux-x86_64/nfqws2$' "$WORKDIR/tar_list.txt" | head -n1 || true)"
+          if [ -z "$NFQWS_MEMBER" ]; then
+            echo "ERROR: binaries/linux-x86_64/nfqws2 not found in ${TARBALL}" >&2
+            exit 1
+          fi
+
+          tar -xzf "$WORKDIR/$TARBALL" -C "$WORKDIR/extract" "$NFQWS_MEMBER"
+          NFQWS_BIN="$WORKDIR/extract/$NFQWS_MEMBER"
+          chmod +x "$NFQWS_BIN"
+
+          EXPECTED_HASH="$(grep -E 'binaries/linux-x86_64/nfqws2([[:space:]]|$)' "$WORKDIR/sha256sum.txt" | head -n1 | awk '{print $1}' || true)"
+          if [ -z "$EXPECTED_HASH" ]; then
+            echo "ERROR: SHA-256 entry for binaries/linux-x86_64/nfqws2 not found in sha256sum.txt" >&2
+            exit 1
+          fi
+          echo "${EXPECTED_HASH}  ${NFQWS_BIN}" | sha256sum -c -
+
+          mapfile -t LUA_MEMBERS < <(grep -E '(^|/)lua/[^/]+\.lua\.gz$' "$WORKDIR/tar_list.txt")
+          if [ "${#LUA_MEMBERS[@]}" -eq 0 ]; then
+            echo "ERROR: no lua/*.lua.gz entries found in ${TARBALL}" >&2
+            exit 1
+          fi
+          tar -xzf "$WORKDIR/$TARBALL" -C "$WORKDIR/extract" "${LUA_MEMBERS[@]}"
+          for gz in "${LUA_MEMBERS[@]}"; do
+            cp "$WORKDIR/extract/$gz" "$WORKDIR/lua/$(basename "$gz")"
+          done
+          gunzip -f "$WORKDIR/lua/"*.lua.gz
+
+          echo "nfqws2=${NFQWS_BIN}" >> "$GITHUB_OUTPUT"
+          echo "lua_dir=$WORKDIR/lua" >> "$GITHUB_OUTPUT"
+
+      - name: Convert presets and validate with nfqws2 dry-run
+        id: validate
+        if: steps.check.outputs.skip != 'true'
+        env:
+          FLOWSEAL_DIR: ${{ steps.flowseal.outputs.dir }}
+          NFQWS2_BIN: ${{ steps.zapret2.outputs.nfqws2 }}
+          LUA_DIR: ${{ steps.zapret2.outputs.lua_dir }}
+        run: |
+          set -euo pipefail
+          BUNDLE_DIR="$RUNNER_TEMP/flowseal-bundle"
+          LOG_FILE="$RUNNER_TEMP/presets-validation.log"
+          rm -rf "$BUNDLE_DIR" "$LOG_FILE"
+          echo "log_file=$LOG_FILE" >> "$GITHUB_OUTPUT"
+          echo "bundle_dir=$BUNDLE_DIR" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "=== convert.py ==="
+            python tools/flowseal-converter/convert.py \
+              --input "$FLOWSEAL_DIR" \
+              --output "$BUNDLE_DIR"
+            echo "=== validate_dryrun.py ==="
+            python tools/flowseal-converter/validate_dryrun.py \
+              --bundle "$BUNDLE_DIR" \
+              --nfqws2 "$NFQWS2_BIN" \
+              --zapret2-lua "$LUA_DIR"
+          } > "$LOG_FILE" 2>&1 || {
+            cat "$LOG_FILE"
+            exit 1
+          }
+          cat "$LOG_FILE"
+
+      - name: Report validation failure to GitHub Issue
+        if: failure() && steps.check.outputs.skip != 'true' && steps.validate.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FLOWSEAL_COMMIT: ${{ steps.flowseal.outputs.commit }}
+          LOG_FILE: ${{ steps.validate.outputs.log_file }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          ISSUE_TITLE="[presets-sync] Flowseal preset validation failed"
+          BODY_FILE="$RUNNER_TEMP/issue-body.md"
+
+          {
+            echo "Flowseal preset conversion or \`nfqws2\` dry-run validation failed."
+            echo
+            echo "- Upstream commit: \`${FLOWSEAL_COMMIT}\`"
+            echo "- Workflow run: ${RUN_URL}"
+            echo
+            echo "### Tail of validation log"
+            echo '```text'
+            if [ -n "$LOG_FILE" ] && [ -f "$LOG_FILE" ]; then
+              tail -n 80 "$LOG_FILE"
+            else
+              echo "(validation log not available)"
+            fi
+            echo '```'
+          } > "$BODY_FILE"
+
+          EXISTING_NUM="$(gh issue list \
+            --state open \
+            --search "in:title \"${ISSUE_TITLE}\"" \
+            --json number,title \
+            --jq ".[] | select(.title == \"${ISSUE_TITLE}\") | .number" \
+            | head -n1 || true)"
+
+          if [ -n "$EXISTING_NUM" ]; then
+            gh issue comment "$EXISTING_NUM" --body-file "$BODY_FILE"
+          else
+            gh issue create --title "$ISSUE_TITLE" --body-file "$BODY_FILE" --label "presets-sync" \
+              || gh issue create --title "$ISSUE_TITLE" --body-file "$BODY_FILE"
+          fi
+
+      - name: Build presets bundle and publish presets-latest release
+        if: success() && steps.check.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE_DIR: ${{ steps.validate.outputs.bundle_dir }}
+          FLOWSEAL_COMMIT: ${{ steps.flowseal.outputs.short_commit }}
+        run: |
+          set -euo pipefail
+          rm -rf presets_out
+          mkdir -p presets_out
+
+          python tools/build-feeds.py presets-bundle \
+            --bundle-dir "$BUNDLE_DIR" \
+            --output-dir presets_out
+
+          NOTES="Rolling validated Flowseal presets bundle (upstream commit ${FLOWSEAL_COMMIT})."
+          if gh release view presets-latest >/dev/null 2>&1; then
+            gh release upload presets-latest presets_out/* --clobber
+            gh release edit presets-latest --notes "$NOTES" --prerelease=false
+          else
+            gh release create presets-latest presets_out/* \
+              --title "Presets Latest" \
+              --notes "$NOTES" \
+              --prerelease=false
+          fi

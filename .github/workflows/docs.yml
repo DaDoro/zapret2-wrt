@@ -1,0 +1,79 @@
+name: Docs
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - "overrides/**"
+      - "mkdocs.yml"
+      - ".github/workflows/docs.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install MkDocs Material
+        run: pip install mkdocs-material
+
+      - name: Build docs
+        run: mkdocs build --strict
+
+      # Best-effort restore of presets bundle/manifest from GitHub Releases so
+      # docs-only deploys keep /presets/ populated when releases exist.
+      # Note: full unified Pages deploys including apk/, ipk/, presets/, and
+      # feeds.html are built and published by .github/workflows/upstream-sync.yml.
+      - name: Restore presets assets from latest release (best-effort)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p site/presets
+          if gh release view presets-latest >/dev/null 2>&1; then
+            gh release download presets-latest \
+              --pattern 'presets-bundle.tar.gz' \
+              --pattern 'manifest.json' \
+              --dir site/presets \
+              --clobber || true
+          elif TAG="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq '.tag_name' 2>/dev/null || true)" && [ -n "$TAG" ]; then
+            gh release download "$TAG" \
+              --pattern 'presets-bundle.tar.gz' \
+              --pattern 'manifest.json' \
+              --dir site/presets \
+              --clobber || true
+          else
+            echo "No release found yet; skipping site/presets population."
+          fi
+          rmdir site/presets 2>/dev/null || true
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

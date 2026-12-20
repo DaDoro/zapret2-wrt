@@ -1,0 +1,431 @@
+name: Upstream Sync
+
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+    inputs:
+      pkg_version:
+        description: 'Optional package version override (e.g. 1.0.9-r2)'
+        required: false
+        type: string
+        default: ''
+      force:
+        description: 'Rebuild and republish even if the release tag already exists'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.release_check.outputs.skip }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Download latest bol-van/zapret2 release metadata and tarball
+        id: upstream
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          WORKDIR="$RUNNER_TEMP/zapret2"
+          mkdir -p "$WORKDIR/extract" "$WORKDIR/lua"
+
+          UPSTREAM_TAG="$(python - <<'PY'
+          import json
+          import os
+          import urllib.request
+
+          url = "https://api.github.com/repos/bol-van/zapret2/releases/latest"
+          req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json"})
+          token = os.environ.get("GH_TOKEN")
+          if token:
+              req.add_header("Authorization", f"Bearer {token}")
+          with urllib.request.urlopen(req, timeout=30) as resp:
+              data = json.load(resp)
+          tag = (data.get("tag_name") or "").strip()
+          if not tag:
+              raise SystemExit("ERROR: Could not resolve latest bol-van/zapret2 tag")
+          print(tag)
+          PY
+          )"
+          echo "Latest upstream tag: ${UPSTREAM_TAG}"
+
+          BASE_URL="https://github.com/bol-van/zapret2/releases/download/${UPSTREAM_TAG}"
+          TARBALL="zapret2-${UPSTREAM_TAG}-openwrt-embedded.tar.gz"
+          curl -fSL --retry 3 -o "$WORKDIR/$TARBALL" "${BASE_URL}/${TARBALL}"
+          curl -fSL --retry 3 -o "$WORKDIR/sha256sum.txt" "${BASE_URL}/sha256sum.txt"
+
+          echo "upstream_tag=${UPSTREAM_TAG}" >> "$GITHUB_OUTPUT"
+          echo "tarball=$WORKDIR/$TARBALL" >> "$GITHUB_OUTPUT"
+          echo "sha256sum=$WORKDIR/sha256sum.txt" >> "$GITHUB_OUTPUT"
+          echo "workdir=$WORKDIR" >> "$GITHUB_OUTPUT"
+
+      - name: Determine release tag and check if already published
+        id: release_check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_TAG: ${{ steps.upstream.outputs.upstream_tag }}
+          INPUT_PKG_VERSION: ${{ inputs.pkg_version }}
+          INPUT_FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          if [ -n "$INPUT_PKG_VERSION" ]; then
+            PKG_VERSION="${INPUT_PKG_VERSION#v}"
+          else
+            PKG_VERSION="${UPSTREAM_TAG#v}-r1"
+          fi
+          RELEASE_TAG="v${PKG_VERSION}"
+
+          echo "pkg_version=${PKG_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Release ${RELEASE_TAG} already exists."
+            if [ "$INPUT_FORCE" != "true" ]; then
+              echo "Skipping build because force is false."
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "Proceeding with rebuild because force=true."
+          fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+
+      - name: Verify SHA-256 of required nfqws2 binaries and extract Lua libraries
+        id: verify
+        if: steps.release_check.outputs.skip != 'true'
+        env:
+          WORKDIR: ${{ steps.upstream.outputs.workdir }}
+          TARBALL: ${{ steps.upstream.outputs.tarball }}
+          SHA256SUM: ${{ steps.upstream.outputs.sha256sum }}
+        run: |
+          set -euo pipefail
+          tar -tzf "$TARBALL" > "$WORKDIR/tar_list.txt"
+
+          REQUIRED_BINS=(
+            linux-mipsel
+            linux-mips
+            linux-arm64
+            linux-arm
+            linux-x86_64
+            linux-riscv64
+          )
+
+          for sub in "${REQUIRED_BINS[@]}"; do
+            MEMBER="$(grep -E "(^|/)binaries/${sub}/nfqws2$" "$WORKDIR/tar_list.txt" | head -n1 || true)"
+            if [ -z "$MEMBER" ]; then
+              echo "ERROR: binaries/${sub}/nfqws2 not found in tarball" >&2
+              exit 1
+            fi
+            tar -xzf "$TARBALL" -C "$WORKDIR/extract" "$MEMBER"
+            BIN_PATH="$WORKDIR/extract/$MEMBER"
+            EXPECTED_HASH="$(grep -E "binaries/${sub}/nfqws2([[:space:]]|$)" "$SHA256SUM" | head -n1 | awk '{print $1}' || true)"
+            if [ -z "$EXPECTED_HASH" ]; then
+              echo "ERROR: SHA-256 entry for binaries/${sub}/nfqws2 not found in sha256sum.txt" >&2
+              exit 1
+            fi
+            echo "${EXPECTED_HASH}  ${BIN_PATH}" | sha256sum -c -
+          done
+
+          NFQWS_X86="$(grep -E '(^|/)binaries/linux-x86_64/nfqws2$' "$WORKDIR/tar_list.txt" | head -n1)"
+          NFQWS_BIN="$WORKDIR/extract/$NFQWS_X86"
+          chmod +x "$NFQWS_BIN"
+
+          mapfile -t LUA_MEMBERS < <(grep -E '(^|/)lua/[^/]+\.lua\.gz$' "$WORKDIR/tar_list.txt")
+          if [ "${#LUA_MEMBERS[@]}" -eq 0 ]; then
+            echo "ERROR: no lua/*.lua.gz entries found in tarball" >&2
+            exit 1
+          fi
+          tar -xzf "$TARBALL" -C "$WORKDIR/extract" "${LUA_MEMBERS[@]}"
+          for gz in "${LUA_MEMBERS[@]}"; do
+            cp "$WORKDIR/extract/$gz" "$WORKDIR/lua/$(basename "$gz")"
+          done
+          gunzip -f "$WORKDIR/lua/"*.lua.gz
+
+          echo "nfqws2=${NFQWS_BIN}" >> "$GITHUB_OUTPUT"
+          echo "lua_dir=$WORKDIR/lua" >> "$GITHUB_OUTPUT"
+
+      - name: Shallow clone Flowseal, convert presets, and validate dry-run
+        id: flowseal
+        if: steps.release_check.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/flowseal" "$RUNNER_TEMP/flowseal-bundle"
+          git clone --depth 1 https://github.com/Flowseal/zapret-discord-youtube.git "$RUNNER_TEMP/flowseal"
+
+          BUNDLE_DIR="$RUNNER_TEMP/flowseal-bundle"
+          python tools/flowseal-converter/convert.py \
+            --input "$RUNNER_TEMP/flowseal" \
+            --output "$BUNDLE_DIR"
+          python tools/flowseal-converter/validate_dryrun.py \
+            --bundle "$BUNDLE_DIR" \
+            --nfqws2 "${{ steps.verify.outputs.nfqws2 }}" \
+            --zapret2-lua "${{ steps.verify.outputs.lua_dir }}"
+
+          echo "bundle_dir=$BUNDLE_DIR" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare optional APK signing key
+        id: signing
+        if: steps.release_check.outputs.skip != 'true'
+        env:
+          APK_SIGNING_KEY: ${{ secrets.APK_SIGNING_KEY }}
+          APK_SIGNING_PUB: ${{ secrets.APK_SIGNING_PUB }}
+        run: |
+          set -euo pipefail
+          mkdir -p feed/apk release_assets
+          if [ -n "$APK_SIGNING_KEY" ]; then
+            KEY_FILE="$(mktemp "$RUNNER_TEMP/apk-signing-key.XXXXXX")"
+            chmod 0600 "$KEY_FILE"
+            printf '%s\n' "$APK_SIGNING_KEY" > "$KEY_FILE"
+            echo "key_file=$KEY_FILE" >> "$GITHUB_OUTPUT"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            if [ -n "$APK_SIGNING_PUB" ]; then
+              printf '%s\n' "$APK_SIGNING_PUB" > feed/apk/zapret2-wrt.rsa.pub
+              cp feed/apk/zapret2-wrt.rsa.pub release_assets/zapret2-wrt.rsa.pub
+            fi
+          else
+            echo "APK_SIGNING_KEY not configured; building unsigned APK packages."
+            echo "key_file=" >> "$GITHUB_OUTPUT"
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build APK and IPK packages for all architectures
+        if: steps.release_check.outputs.skip != 'true'
+        env:
+          PKG_VERSION: ${{ steps.release_check.outputs.pkg_version }}
+          TARBALL: ${{ steps.upstream.outputs.tarball }}
+          BUNDLE_DIR: ${{ steps.flowseal.outputs.bundle_dir }}
+          SIGN_KEY: ${{ steps.signing.outputs.key_file }}
+        run: |
+          set -euo pipefail
+          rm -rf feed/ipk release_assets/zapret2-wrt* release_assets/luci-app-zapret2-wrt*
+          mkdir -p feed/apk/noarch feed/ipk/all release_assets
+
+          ARCHES=(
+            mipsel_24kc
+            mips_24kc
+            aarch64_cortex-a53
+            aarch64_cortex-a72
+            aarch64_cortex-a76
+            aarch64_generic
+            arm_cortex-a7
+            arm_cortex-a9
+            arm_cortex-a15_neon-vfpv4
+            x86_64
+            riscv64_generic
+          )
+
+          SIGN_ARGS=()
+          if [ -n "$SIGN_KEY" ]; then
+            SIGN_ARGS=(--sign-key "$SIGN_KEY")
+          fi
+
+          for arch in "${ARCHES[@]}"; do
+            echo "=== Building zapret2-wrt ${PKG_VERSION} for ${arch} ==="
+            APK_OUT="feed/apk/${arch}"
+            IPK_OUT="feed/ipk/${arch}"
+            mkdir -p "$APK_OUT" "$IPK_OUT"
+
+            python tools/build-apk.py \
+              --package zapret2-wrt \
+              --arch "$arch" \
+              --version "$PKG_VERSION" \
+              --zapret2-tarball "$TARBALL" \
+              --bundle "$BUNDLE_DIR" \
+              --output-dir "$APK_OUT" \
+              "${SIGN_ARGS[@]}"
+
+            for f in "$APK_OUT"/*.apk; do
+              cp "$f" "release_assets/zapret2-wrt-${PKG_VERSION}-${arch}.apk"
+            done
+
+            python tools/build-ipk.py \
+              --package zapret2-wrt \
+              --arch "$arch" \
+              --version "$PKG_VERSION" \
+              --zapret2-tarball "$TARBALL" \
+              --bundle "$BUNDLE_DIR" \
+              --output-dir "$IPK_OUT"
+
+            for f in "$IPK_OUT"/*.ipk; do
+              cp "$f" "release_assets/$(basename "$f")"
+            done
+          done
+
+          echo "=== Building luci-app-zapret2-wrt ${PKG_VERSION} (noarch/all) ==="
+          python tools/build-apk.py \
+            --package luci-app-zapret2-wrt \
+            --arch noarch \
+            --version "$PKG_VERSION" \
+            --output-dir feed/apk/noarch \
+            "${SIGN_ARGS[@]}"
+
+          for f in feed/apk/noarch/*.apk; do
+            cp "$f" "release_assets/$(basename "$f")"
+          done
+
+          python tools/build-ipk.py \
+            --package luci-app-zapret2-wrt \
+            --arch all \
+            --version "$PKG_VERSION" \
+            --output-dir feed/ipk/all
+
+          for f in feed/ipk/all/*.ipk; do
+            cp "$f" "release_assets/$(basename "$f")"
+          done
+
+      - name: Enforce flash budgets
+        if: steps.release_check.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import sys
+          from pathlib import Path
+
+          checks = [
+              ("feed/apk/mipsel_24kc", "*.apk", 716800, "zapret2-wrt mipsel_24kc APK"),
+              ("feed/ipk/mipsel_24kc", "*.ipk", 716800, "zapret2-wrt mipsel_24kc IPK"),
+              ("feed/apk/noarch", "*.apk", 71680, "luci-app-zapret2-wrt noarch APK"),
+              ("feed/ipk/all", "*.ipk", 71680, "luci-app-zapret2-wrt all IPK"),
+          ]
+          failed = False
+          for directory, pattern, limit, label in checks:
+              matches = sorted(Path(directory).glob(pattern))
+              if len(matches) != 1:
+                  print(f"ERROR: Expected 1 file for {label} in {directory}/{pattern}, found {len(matches)}", file=sys.stderr)
+                  failed = True
+                  continue
+              size = matches[0].stat().st_size
+              status = "OK" if size <= limit else "EXCEEDED"
+              print(f"{label}: {matches[0].name} = {size} B / {limit} B ({size * 100.0 / limit:.1f}%) [{status}]")
+              if size > limit:
+                  failed = True
+          if failed:
+              sys.exit(1)
+          PY
+
+      - name: Build package feed indexes, presets bundle, and landing page
+        if: steps.release_check.outputs.skip != 'true'
+        env:
+          PKG_VERSION: ${{ steps.release_check.outputs.pkg_version }}
+          BUNDLE_DIR: ${{ steps.flowseal.outputs.bundle_dir }}
+          SIGN_KEY: ${{ steps.signing.outputs.key_file }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          SIGN_ARGS=()
+          if [ -n "$SIGN_KEY" ]; then
+            SIGN_ARGS=(--sign-key "$SIGN_KEY")
+          fi
+
+          python tools/build-feeds.py apk-index \
+            --feed-dir feed/apk \
+            "${SIGN_ARGS[@]}"
+
+          python tools/build-feeds.py ipk-index \
+            --feed-dir feed/ipk
+
+          python tools/build-feeds.py presets-bundle \
+            --bundle-dir "$BUNDLE_DIR" \
+            --output-dir feed/presets
+
+          python tools/build-feeds.py render-index-html \
+            --output feed/index.html \
+            --repo "$REPO" \
+            --version "$PKG_VERSION"
+
+          cp feed/presets/presets-bundle.tar.gz feed/presets/manifest.json release_assets/
+
+      - name: Generate SHA256SUMS for release assets
+        if: steps.release_check.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          cd release_assets
+          rm -f SHA256SUMS
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Publish GitHub Release
+        if: steps.release_check.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.release_check.outputs.release_tag }}
+          UPSTREAM_TAG: ${{ steps.upstream.outputs.upstream_tag }}
+          INPUT_FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          NOTES="Automated release built from upstream bol-van/zapret2 ${UPSTREAM_TAG} and validated Flowseal presets."
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            if [ "$INPUT_FORCE" = "true" ]; then
+              gh release upload "$RELEASE_TAG" release_assets/* --clobber
+            fi
+          else
+            gh release create "$RELEASE_TAG" release_assets/* \
+              --title "zapret2-wrt ${RELEASE_TAG}" \
+              --notes "$NOTES"
+          fi
+
+      - name: Install MkDocs Material
+        if: steps.release_check.outputs.skip != 'true'
+        run: pip install mkdocs-material
+
+      - name: Build unified GitHub Pages site (docs + feeds)
+        if: steps.release_check.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          rm -rf site
+          mkdocs build --strict
+          cp -r feed/apk site/apk
+          cp -r feed/ipk site/ipk
+          cp -r feed/presets site/presets
+          cp feed/index.html site/feeds.html
+
+      - name: Configure GitHub Pages
+        if: steps.release_check.outputs.skip != 'true'
+        uses: actions/configure-pages@v5
+
+      - name: Upload GitHub Pages artifact
+        if: steps.release_check.outputs.skip != 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - name: Remove temporary signing key
+        if: always()
+        env:
+          KEY_FILE: ${{ steps.signing.outputs.key_file }}
+        run: |
+          set -euo pipefail
+          if [ -n "$KEY_FILE" ] && [ -f "$KEY_FILE" ]; then
+            shred -u "$KEY_FILE" 2>/dev/null || rm -f "$KEY_FILE"
+          fi
+
+  deploy-pages:
+    needs: sync
+    if: needs.sync.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
