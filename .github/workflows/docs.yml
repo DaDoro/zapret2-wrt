@@ -49,12 +49,14 @@ jobs:
             gh release download presets-latest \
               --pattern 'presets-bundle.tar.gz' \
               --pattern 'manifest.json' \
+              --pattern 'SHA256SUMS' \
               --dir site/presets \
               --clobber || true
           elif TAG="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq '.tag_name' 2>/dev/null || true)" && [ -n "$TAG" ]; then
             gh release download "$TAG" \
               --pattern 'presets-bundle.tar.gz' \
               --pattern 'manifest.json' \
+              --pattern 'SHA256SUMS' \
               --dir site/presets \
               --clobber || true
           else

@@ -68,19 +68,25 @@ fetch_file() {
 	_url="$1"
 	_out="$2"
 	rm -f "$_out"
-	if command -v uclient-fetch >/dev/null 2>&1; then
-		uclient-fetch -q --timeout=30 -O "$_out" "$_url" || {
-			rm -f "$_out"
-			return 1
-		}
-	elif command -v curl >/dev/null 2>&1; then
-		curl -fsSL --connect-timeout 10 --max-time 60 -o "$_out" "$_url" || {
-			rm -f "$_out"
-			return 1
-		}
-	else
-		die "Neither uclient-fetch nor curl is available."
+	_tried=0
+	if command -v curl >/dev/null 2>&1; then
+		_tried=1
+		if curl -fsSL --connect-timeout 10 --max-time 60 -o "$_out" "$_url" && [ -s "$_out" ]; then
+			return 0
+		fi
+		rm -f "$_out"
 	fi
+	if command -v uclient-fetch >/dev/null 2>&1; then
+		_tried=1
+		if uclient-fetch -q --timeout=30 -O "$_out" "$_url" && [ -s "$_out" ]; then
+			return 0
+		fi
+		rm -f "$_out"
+	fi
+	if [ "$_tried" -eq 0 ]; then
+		die "Neither curl nor uclient-fetch is available."
+	fi
+	return 1
 }
 
 detect_pkg_mgr() {

@@ -33,6 +33,7 @@ _zu_resolve_urls() {
 	_zu_override="${1:-}"
 	_ZU_CONFIGURED=0
 	_ZU_BASE_URL=""
+	_ZU_FALLBACK_URL=""
 	_ZU_API_URL=""
 	_ZU_REPO=""
 	_ZU_ERROR=""
@@ -85,8 +86,11 @@ _zu_resolve_urls() {
 		if (s !~ /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/) exit 1
 		exit 0
 	}'; then
+		_zu_owner_lc="$(printf '%s' "${_zu_repo%%/*}" | tr '[:upper:]' '[:lower:]')"
+		_zu_repo_name="${_zu_repo#*/}"
 		_ZU_CONFIGURED=1
 		_ZU_BASE_URL="https://github.com/${_zu_repo}/releases/download/presets-latest"
+		_ZU_FALLBACK_URL="https://${_zu_owner_lc}.github.io/${_zu_repo_name}/presets"
 		_ZU_API_URL="https://api.github.com/repos/${_zu_repo}/releases/latest"
 		_ZU_REPO="$_zu_repo"
 		return 0
@@ -111,19 +115,33 @@ _zu_fetch() {
 			rm -f "$_zu_f_out"
 			return 1
 		fi
-	elif command -v uclient-fetch >/dev/null 2>&1; then
-		if ! uclient-fetch -q --timeout="$_zu_f_timeout" -O "$_zu_f_out" "$_zu_f_url"; then
-			rm -f "$_zu_f_out"
-			return 1
-		fi
-	elif command -v curl >/dev/null 2>&1; then
-		if ! curl -fsSL --connect-timeout 5 --max-time "$_zu_f_timeout" -o "$_zu_f_out" "$_zu_f_url"; then
-			rm -f "$_zu_f_out"
-			return 1
-		fi
 	else
-		_ZU_ERROR="no HTTP client available"
-		return 1
+		_zu_f_tried=0
+		_zu_f_ok=0
+		if command -v curl >/dev/null 2>&1; then
+			_zu_f_tried=1
+			if curl -fsSL --connect-timeout 5 --max-time "$_zu_f_timeout" -o "$_zu_f_out" "$_zu_f_url" && [ -s "$_zu_f_out" ]; then
+				_zu_f_ok=1
+			else
+				rm -f "$_zu_f_out"
+			fi
+		fi
+		if [ "$_zu_f_ok" -eq 0 ] && command -v uclient-fetch >/dev/null 2>&1; then
+			_zu_f_tried=1
+			if uclient-fetch -q --timeout="$_zu_f_timeout" -O "$_zu_f_out" "$_zu_f_url" && [ -s "$_zu_f_out" ]; then
+				_zu_f_ok=1
+			else
+				rm -f "$_zu_f_out"
+			fi
+		fi
+		if [ "$_zu_f_tried" -eq 0 ]; then
+			_ZU_ERROR="no HTTP client available"
+			return 1
+		fi
+		if [ "$_zu_f_ok" -eq 0 ]; then
+			rm -f "$_zu_f_out"
+			return 1
+		fi
 	fi
 
 	if [ ! -s "$_zu_f_out" ]; then
@@ -131,6 +149,19 @@ _zu_fetch() {
 		return 1
 	fi
 	return 0
+}
+
+_zu_fetch_from_base() {
+	_zu_fb_rel="$1"
+	_zu_fb_out="$2"
+	_zu_fb_timeout="${3:-15}"
+	if _zu_fetch "${_ZU_BASE_URL}/${_zu_fb_rel}" "$_zu_fb_out" "$_zu_fb_timeout"; then
+		return 0
+	fi
+	if [ -n "$_ZU_FALLBACK_URL" ] && _zu_fetch "${_ZU_FALLBACK_URL}/${_zu_fb_rel}" "$_zu_fb_out" "$_zu_fb_timeout"; then
+		return 0
+	fi
+	return 1
 }
 
 _zu_json_get_field() {
@@ -432,7 +463,7 @@ z2_update_check() {
 		return $?
 	}
 
-	if ! _zu_fetch "${_ZU_BASE_URL}/manifest.json" "$_zu_c_tmp/manifest.json" 10; then
+	if ! _zu_fetch_from_base "manifest.json" "$_zu_c_tmp/manifest.json" 10; then
 		rm -rf "$_zu_c_tmp"
 		_zu_repo_j="\"repo\":\"$(z2_json_escape "$_ZU_REPO")\""
 		_zu_emit_err "$_zu_c_json" "failed to fetch remote manifest.json" '"configured":true' "$_zu_repo_j"
@@ -662,14 +693,19 @@ z2_update_presets() {
 	_zu_max_bytes="${Z2_UPDATE_MAX_BYTES:-2097152}"
 	z2_is_uint "$_zu_max_bytes" || _zu_max_bytes=2097152
 
-	if ! _zu_fetch "${_ZU_BASE_URL}/SHA256SUMS" "$_zu_sums" 15; then
-		rm -rf "$_zu_p_tmp"
-		z2_lock_release
-		_zu_emit_err "$_zu_p_json" "failed to download SHA256SUMS"
-		return $?
+	_zu_active_base="$_ZU_BASE_URL"
+	if ! _zu_fetch "${_zu_active_base}/SHA256SUMS" "$_zu_sums" 15; then
+		if [ -n "$_ZU_FALLBACK_URL" ] && _zu_fetch "${_ZU_FALLBACK_URL}/SHA256SUMS" "$_zu_sums" 15; then
+			_zu_active_base="$_ZU_FALLBACK_URL"
+		else
+			rm -rf "$_zu_p_tmp"
+			z2_lock_release
+			_zu_emit_err "$_zu_p_json" "failed to download SHA256SUMS"
+			return $?
+		fi
 	fi
 
-	if ! _zu_fetch "${_ZU_BASE_URL}/presets-bundle.tar.gz" "$_zu_bundle" 45; then
+	if ! _zu_fetch "${_zu_active_base}/presets-bundle.tar.gz" "$_zu_bundle" 45; then
 		rm -rf "$_zu_p_tmp"
 		z2_lock_release
 		_zu_emit_err "$_zu_p_json" "failed to download presets-bundle.tar.gz"
