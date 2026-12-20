@@ -38,7 +38,7 @@ Options:
   --repo <owner/repo>     GitHub repository hosting releases (default: $Z2_REPO or DaDoro/zapret2-wrt)
   --version <ver|latest>  Release tag/version to install (default: latest)
   --no-luci               Skip installing luci-app-zapret2-wrt
-  --add-feed              Add the GitHub Pages package feed to apk/opkg configuration
+  --add-feed              Add the GitHub Pages package feed (and on apk, install the repo signing key into /etc/apk/keys/zapret2-wrt.rsa.pub)
   --dry-run               Print planned actions without downloading or modifying the system
   --yes                   Proceed without interactive confirmation
   -h, --help              Show this help message and exit
@@ -293,6 +293,36 @@ has_apk_signing_key() {
 	return 1
 }
 
+install_apk_signing_key() {
+	_key_pages_base="$1"
+	_key_url="${_key_pages_base}/apk/zapret2-wrt.rsa.pub"
+	_tmp_key="$TMPDIR_Z2/zapret2-wrt.rsa.pub"
+	_dst_key="/etc/apk/keys/zapret2-wrt.rsa.pub"
+
+	if ! fetch_file "$_key_url" "$_tmp_key"; then
+		warn "Could not download APK signing key from ${_key_url}; falling back to --allow-untrusted if no key is installed."
+		return 0
+	fi
+
+	_key_size="$(wc -c < "$_tmp_key" | awk '{print $1}')"
+	if [ -z "$_key_size" ] || [ "$_key_size" -le 0 ] || [ "$_key_size" -gt 4096 ]; then
+		rm -f "$_tmp_key"
+		warn "Downloaded APK signing key has unexpected size; leaving /etc/apk/keys unchanged."
+		return 0
+	fi
+
+	if ! grep -q '^-----BEGIN PUBLIC KEY-----$' "$_tmp_key" || ! grep -q '^-----END PUBLIC KEY-----$' "$_tmp_key"; then
+		rm -f "$_tmp_key"
+		warn "Downloaded APK signing key is not a valid PEM public key; leaving /etc/apk/keys unchanged."
+		return 0
+	fi
+
+	mkdir -p /etc/apk/keys
+	chmod 0644 "$_tmp_key"
+	mv "$_tmp_key" "$_dst_key"
+	log "Installed APK signing key: /etc/apk/keys/zapret2-wrt.rsa.pub (remove anytime with: rm -f /etc/apk/keys/zapret2-wrt.rsa.pub)"
+}
+
 configure_feed() {
 	_owner="$(printf '%s' "${REPO%%/*}" | tr '[:upper:]' '[:lower:]')"
 	_name="${REPO#*/}"
@@ -402,6 +432,21 @@ if [ "$ADD_FEED" -eq 1 ]; then
 else
 	log "  Add feed:        no"
 fi
+if [ "$PKG_MGR" = "apk" ]; then
+	if [ "$ADD_FEED" -eq 1 ]; then
+		if has_apk_signing_key; then
+			log "  APK signing key: already present in /etc/apk/keys (will refresh /etc/apk/keys/zapret2-wrt.rsa.pub)"
+		else
+			log "  APK signing key: will install /etc/apk/keys/zapret2-wrt.rsa.pub"
+		fi
+	else
+		if has_apk_signing_key; then
+			log "  APK signing key: already present in /etc/apk/keys"
+		else
+			log "  APK signing key: not modified (pass --add-feed to trust repo key & feed)"
+		fi
+	fi
+fi
 
 check_conflicts
 check_overlay_space
@@ -431,13 +476,14 @@ if [ "$DRY_RUN" -eq 1 ]; then
 			log "  - Download ${_dl_base}/luci-app-zapret2-wrt-${_plan_ver}.apk"
 		fi
 		log "  - Verify SHA-256 checksums via sha256sum"
-		if has_apk_signing_key; then
+		if [ "$ADD_FEED" -eq 1 ]; then
+			log "  - Download ${_pages_base}/apk/zapret2-wrt.rsa.pub -> /etc/apk/keys/zapret2-wrt.rsa.pub"
+			log "  - Run: apk add <core.apk> [<luci.apk>]"
+			log "  - Write /etc/apk/repositories.d/zapret2-wrt.list (${_pages_base}/apk/${ARCH})"
+		elif has_apk_signing_key; then
 			log "  - Run: apk add <core.apk> [<luci.apk>]"
 		else
 			log "  - Run: apk add --allow-untrusted <core.apk> [<luci.apk>]"
-		fi
-		if [ "$ADD_FEED" -eq 1 ]; then
-			log "  - Write /etc/apk/repositories.d/zapret2-wrt.list (${_pages_base}/apk/${ARCH})"
 		fi
 	else
 		log "  - Download ${_dl_base}/zapret2-wrt_${_plan_ver}_${ARCH}.ipk"
@@ -506,6 +552,9 @@ fi
 
 log "Installing package(s) via ${PKG_MGR}..."
 if [ "$PKG_MGR" = "apk" ]; then
+	if [ "$ADD_FEED" -eq 1 ]; then
+		install_apk_signing_key "$_pages_base"
+	fi
 	if has_apk_signing_key; then
 		if [ -n "$LUCI_FILE" ]; then
 			apk add "$CORE_FILE" "$LUCI_FILE"

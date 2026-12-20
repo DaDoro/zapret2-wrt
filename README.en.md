@@ -25,16 +25,17 @@ Native **OpenWrt** package for [`bol-van/zapret2`](https://github.com/bol-van/za
    ```sh
    ssh root@192.168.1.1
    ```
-2. **Paste one command** and press `Enter` *(auto-detects `apk`/`opkg` and architecture, checks free flash and `SHA256SUMS`)*:
+2. **Paste one command** *(recommended with `--add-feed`)* and press `Enter` *(auto-detects `apk`/`opkg` and architecture, checks free flash and `SHA256SUMS`; on OpenWrt 25.12+ after `Proceed? [y/N]` confirmation, explicitly installs the public key `/etc/apk/keys/zapret2-wrt.rsa.pub` and adds the signed feed so `apk` verifies signatures without `--allow-untrusted`)*:
    ```sh
    uclient-fetch -qO /tmp/install.sh https://raw.githubusercontent.com/DaDoro/zapret2-wrt/main/scripts/install.sh && sh /tmp/install.sh --add-feed
    ```
+   *(If you prefer not to add a key to `/etc/apk/keys/`, omit `--add-feed` — packages are still verified against `SHA256SUMS` and `/etc/apk/keys/` stays untouched.)*
 3. **Open `http://192.168.1.1`** → **Services → Zapret2** → click **Fix automatically** if `fw4_offload_conflict` appears, then open **Strategy Tester**, run a test, and click **Apply Winner**.
 
 > **Can I install directly in the LuCI browser UI (without SSH)?**  
 > Yes on **OpenWrt 23.05 / 24.10 (`opkg`)** via *System → Software → Download and install package / Upload Package* (install `kmod-nft-queue`, then core `.ipk`, then LuCI `.ipk`).  
-> On **OpenWrt 25.12+ (`apk`)**, LuCI runs `apk add` without `--allow-untrusted`, so third-party `.apk` files without a trusted key fail with `UNTRUSTED signature` — use the 3 SSH steps above.  
-> Full manual/feed instructions and all 11 architectures: [Installation](https://dadoro.github.io/zapret2-wrt/install/). Migrating from `remittor/zapret-openwrt`? See the [migration guide](https://dadoro.github.io/zapret2-wrt/MIGRATION/).
+> On **OpenWrt 25.12+ (`apk`)**, packages and the feed are cryptographically signed. After trusting the repository public key once (automatically via `install.sh --add-feed`, or with `uclient-fetch -qO /etc/apk/keys/zapret2-wrt.rsa.pub https://dadoro.github.io/zapret2-wrt/apk/zapret2-wrt.rsa.pub`), LuCI *System → Software* (`Update lists`, `Install`, `Upgrade`, URL install, and `Upload Package`) also works without `UNTRUSTED signature`.  
+> Full manual/feed instructions, key removal, and all 11 architectures: [Installation](https://dadoro.github.io/zapret2-wrt/install/). Migrating from `remittor/zapret-openwrt`? See the [migration guide](https://dadoro.github.io/zapret2-wrt/MIGRATION/).
 
 ---
 

@@ -216,7 +216,7 @@ jobs:
           SIGN_KEY: ${{ steps.signing.outputs.key_file }}
         run: |
           set -euo pipefail
-          rm -rf feed/ipk release_assets/zapret2-wrt* release_assets/luci-app-zapret2-wrt*
+          rm -rf feed/ipk release_assets/*.apk release_assets/*.ipk
           mkdir -p feed/apk/noarch feed/ipk/all release_assets
 
           ARCHES=(

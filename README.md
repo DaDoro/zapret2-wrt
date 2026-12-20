@@ -25,16 +25,17 @@
    ```sh
    ssh root@192.168.1.1
    ```
-2. **Вставьте одну команду** и нажмите `Enter` *(скрипт сам определит `apk`/`opkg` и архитектуру, проверит место и `SHA256SUMS`)*:
+2. **Вставьте одну команду** *(рекомендуется с `--add-feed`)* и нажмите `Enter` *(скрипт сам определит `apk`/`opkg` и архитектуру, проверит место и `SHA256SUMS`; на OpenWrt 25.12+ после подтверждения `Proceed? [y/N]` явно установит публичный ключ `/etc/apk/keys/zapret2-wrt.rsa.pub` и подключит подписанный feed, чтобы `apk` проверял подписи без `--allow-untrusted`)*:
    ```sh
    uclient-fetch -qO /tmp/install.sh https://raw.githubusercontent.com/DaDoro/zapret2-wrt/main/scripts/install.sh && sh /tmp/install.sh --add-feed
    ```
+   *(Если не хотите добавлять ключ в `/etc/apk/keys/`, запустите без `--add-feed` — тогда пакеты проверятся по `SHA256SUMS` и системное хранилище ключей останется нетронутым.)*
 3. **Откройте `http://192.168.1.1`** → **Службы → Zapret2** → при предупреждении `fw4_offload_conflict` нажмите **«Исправить автоматически»**, затем во вкладке **Тест стратегий** запустите тест и нажмите **«Применить победителя»**.
 
 > **Можно ли поставить прямо через браузер в LuCI (без SSH)?**  
 > Да, на **OpenWrt 23.05 / 24.10 (`opkg`)** — через *Система → ПО → Download and install package / Upload Package* (сначала `kmod-nft-queue`, потом `.ipk` ядра и LuCI).  
-> На **OpenWrt 25.12+ (`apk`)** встроенная страница LuCI вызывает `apk add` без `--allow-untrusted`, поэтому сторонний `.apk` без ключа вернёт `UNTRUSTED signature` — используйте 3 шага выше.  
-> Подробная инструкция (ручная установка, feed-репозитории, 11 архитектур): [Установка](https://dadoro.github.io/zapret2-wrt/install/). Если раньше стоял `remittor/zapret-openwrt`, сначала см. [миграцию](https://dadoro.github.io/zapret2-wrt/MIGRATION/).
+> На **OpenWrt 25.12+ (`apk`)** пакеты и feed криптографически подписаны. Если один раз добавить публичный ключ репозитория (автоматически через `install.sh --add-feed` или командой `uclient-fetch -qO /etc/apk/keys/zapret2-wrt.rsa.pub https://dadoro.github.io/zapret2-wrt/apk/zapret2-wrt.rsa.pub`), то в LuCI *Система → ПО* (`Update lists`, `Install`, `Upgrade`, установка по URL и `Upload Package`) всё также работает без ошибки `UNTRUSTED signature`.  
+> Подробная инструкция (ручная установка, feed-репозитории, удаление ключа, 11 архитектур): [Установка](https://dadoro.github.io/zapret2-wrt/install/). Если раньше стоял `remittor/zapret-openwrt`, сначала см. [миграцию](https://dadoro.github.io/zapret2-wrt/MIGRATION/).
 
 ---
 

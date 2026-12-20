@@ -49,6 +49,11 @@ uclient-fetch -qO /tmp/install.sh https://raw.githubusercontent.com/DaDoro/zapre
 
 Скрипт покажет архитектуру, свободное место на `/overlay` (нужно **≥ 750 KiB** с LuCI или **≥ 650 KiB** без него), спросит подтверждение (`y`), скачает оба пакета с проверкой `SHA256SUMS`, пропишет feed для будущих обновлений и запустит службу.
 
+!!! tip "Почему рекомендуется ставить с `--add-feed` и ключом"
+    Пакеты и индексы `packages.adb` для OpenWrt 25.12+ криптографически подписаны. При запуске с `--add-feed` скрипт **явно предупредит в сводке до вопроса `Proceed? [y/N]`** и после вашего согласия установит публичный ключ репозитория в `/etc/apk/keys/zapret2-wrt.rsa.pub`. После этого `apk` проверяет подписи пакетов **без `--allow-untrusted`**, а установка и обновления работают и через CLI, и через веб-интерфейс LuCI.
+
+    Если вы не хотите добавлять сторонний ключ в `/etc/apk/keys/`, запустите скрипт **без** `--add-feed` — каталог ключей останется нетронутым (целостность пакетов всё равно проверится по `SHA256SUMS`). Удалить ключ можно в любой момент одной командой: `rm -f /etc/apk/keys/zapret2-wrt.rsa.pub`.
+
 ### Шаг 3. Откройте веб-интерфейс и выберите лучшую стратегию
 
 1. Откройте в браузере `http://192.168.1.1` → **Службы → Zapret2** (`Services → Zapret2`).
@@ -74,10 +79,21 @@ uclient-fetch -qO /tmp/install.sh https://raw.githubusercontent.com/DaDoro/zapre
 5. В **Система → ПО** вставьте ссылку в поле **Download and install package** (или нажмите **Upload Package...** и выберите скачанный файл): **сначала** `zapret2-wrt_*.ipk`, **потом** `luci-app-zapret2-wrt_*.ipk`.
 6. Обновите страницу в браузере — появится меню **Службы → Zapret2**.
 
-!!! warning "Почему это не работает на OpenWrt 25.12+ (`apk`)?"
-    В OpenWrt 25.12+ страница **Система → ПО** вызывает `apk add` **без** флага `--allow-untrusted` (ограничение безопасности самой OpenWrt в `/usr/libexec/package-manager-call`). Поэтому любая прямая ссылка на сторонний `.apk` или кнопка **Upload Package...** завершится ошибкой `UNTRUSTED signature`.
+### OpenWrt 25.12+ (`apk`)
 
-    На **OpenWrt 25.12+** используйте **Способ 1 (3 шага по SSH)** — это займёт меньше минуты.
+В OpenWrt 25.12+ страница **Система → ПО** вызывает `apk add` **без** флага `--allow-untrusted` (проверка подписи обязательна). Так как пакеты и feed `zapret2-wrt` криптографически подписаны, достаточно **один раз** добавить публичный ключ репозитория:
+
+```sh
+uclient-fetch -qO /etc/apk/keys/zapret2-wrt.rsa.pub https://dadoro.github.io/zapret2-wrt/apk/zapret2-wrt.rsa.pub
+```
+
+После этого в **Система → ПО** работают без ошибки `UNTRUSTED signature`:
+
+- установка по прямой ссылке (**Download and install package**);
+- загрузка скачанных файлов (**Upload Package...**);
+- обновление списков (**Update lists...**), установка и обновление из подключённого feed (`/etc/apk/repositories.d/zapret2-wrt.list`).
+
+*(Проще всего поставить и ключ, и feed, и оба пакета сразу через **Способ 1** с флагом `--add-feed`.)*
 
 ---
 
@@ -102,12 +118,13 @@ uclient-fetch -qO /tmp/install.sh https://raw.githubusercontent.com/DaDoro/zapre
     ```sh
     cd /tmp
     sha256sum -c SHA256SUMS --ignore-missing
+    uclient-fetch -qO /etc/apk/keys/zapret2-wrt.rsa.pub https://dadoro.github.io/zapret2-wrt/apk/zapret2-wrt.rsa.pub
     apk add kmod-nft-queue
-    apk add --allow-untrusted ./zapret2-wrt-<ver>-<arch>.apk ./luci-app-zapret2-wrt-<ver>.apk
+    apk add ./zapret2-wrt-<ver>-<arch>.apk ./luci-app-zapret2-wrt-<ver>.apk
     zapret2-ctl status
     ```
 
-    *(Если в `/etc/apk/keys/` уже добавлен доверенный ключ репозитория, флаг `--allow-untrusted` не нужен.)*
+    *(Рекомендуется устанавливать с публичным ключом, чтобы `apk` проверял криптографическую подпись. Если не хотите добавлять ключ в `/etc/apk/keys/`, пропустите строку с `uclient-fetch` и добавьте флаг `--allow-untrusted` в команду `apk add` — целостность при этом уже проверена по `SHA256SUMS`.)*
 
 === "OpenWrt 23.05 / 24.10 (`opkg`)"
 
@@ -129,7 +146,7 @@ uclient-fetch -qO /tmp/install.sh https://raw.githubusercontent.com/DaDoro/zapre
 | `--repo <owner/repo>` | GitHub-репозиторий с релизами (по умолчанию `DaDoro/zapret2-wrt`, или `Z2_REPO`) |
 | `--version <ver\|latest>` | Тег или версия релиза (по умолчанию `latest`) |
 | `--no-luci` | Не устанавливать веб-интерфейс `luci-app-zapret2-wrt` (экономит место на flash) |
-| `--add-feed` | Добавить GitHub Pages feed в `/etc/apk/repositories.d/zapret2-wrt.list` или `/etc/opkg/customfeeds.conf` |
+| `--add-feed` | Добавить GitHub Pages feed в `/etc/apk/repositories.d/zapret2-wrt.list` (и на `apk` явно установить публичный ключ `/etc/apk/keys/zapret2-wrt.rsa.pub`) или `/etc/opkg/customfeeds.conf` |
 | `--dry-run` | Показать планируемые действия без скачивания и изменений в системе |
 | `--yes` | Выполнить установку без вопроса `Proceed? [y/N]` |
 | `-h`, `--help` | Показать справку и выйти |
@@ -160,6 +177,16 @@ sh /tmp/install.sh --no-luci --yes
     ```
 
     Если указан `--no-luci`, строка `noarch` не добавляется.
+
+    Публичный ключ для проверки подписей APK: `https://dadoro.github.io/zapret2-wrt/apk/zapret2-wrt.rsa.pub` → сохраняется в `/etc/apk/keys/zapret2-wrt.rsa.pub` (при установке с `--add-feed` — автоматически после подтверждения).
+
+    ```sh
+    # Проверить подпись скачанного пакета или индекса вручную
+    apk verify /tmp/zapret2-wrt-<ver>-<arch>.apk
+
+    # Удалить доверенный ключ репозитория с роутера
+    rm -f /etc/apk/keys/zapret2-wrt.rsa.pub
+    ```
 
 === "OpenWrt 23.05 / 24.10 (`opkg`)"
 

@@ -632,6 +632,8 @@ def test_installer_workflows_and_docs(tmp_path: Path) -> None:
             'chmod +x "$MOCK_APK/apk" "$MOCK_OPKG/opkg"',
             'echo "@@DRY_APK@@"',
             'PATH="$MOCK_APK:/usr/bin:/bin" sh /ro/install.sh --dry-run --repo example/zapret2-wrt --add-feed',
+            'echo "@@DRY_APK_NO_FEED@@"',
+            'PATH="$MOCK_APK:/usr/bin:/bin" sh /ro/install.sh --dry-run --repo example/zapret2-wrt',
             'echo "@@DRY_OPKG@@"',
             'PATH="$MOCK_OPKG:/usr/bin:/bin" sh /ro/install.sh --dry-run --repo example/zapret2-wrt --add-feed',
         ]
@@ -645,8 +647,15 @@ def test_installer_workflows_and_docs(tmp_path: Path) -> None:
     assert "Architecture:    mipsel_24kc" in dry_apk
     assert "example/zapret2-wrt" in dry_apk
     assert "SHA256SUMS" in dry_apk
-    assert "apk add" in dry_apk
+    assert "/etc/apk/keys/zapret2-wrt.rsa.pub" in dry_apk
+    assert "apk add <core.apk>" in dry_apk
+    assert "--allow-untrusted" not in dry_apk
     assert "/etc/apk/repositories.d/zapret2-wrt.list" in dry_apk
+
+    dry_apk_no_feed = sec["DRY_APK_NO_FEED"]
+    assert "Package manager: apk" in dry_apk_no_feed
+    assert "apk add --allow-untrusted" in dry_apk_no_feed
+    assert "-> /etc/apk/keys/zapret2-wrt.rsa.pub" not in dry_apk_no_feed
 
     dry_opkg = sec["DRY_OPKG"]
     assert "Package manager: opkg" in dry_opkg
@@ -675,6 +684,10 @@ def test_installer_workflows_and_docs(tmp_path: Path) -> None:
         assert wf_path.is_file(), f"missing workflow: {wf_path}"
         raw = wf_path.read_bytes()
         assert b"\r" not in raw, f"CRLF/CR found in {wf_path}"
+        if filename == "upstream-sync.yml":
+            assert b"release_assets/zapret2-wrt*" not in raw, (
+                "upstream-sync.yml must not delete zapret2-wrt.rsa.pub from release_assets/"
+            )
 
         if yaml_mod is not None:
             data = yaml_mod.safe_load(raw.decode("utf-8"))
