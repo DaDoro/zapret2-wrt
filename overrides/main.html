@@ -1,0 +1,144 @@
+{% extends "base.html" %}
+
+{% block htmltitle %}
+  {% if page and page.meta and page.meta.title %}
+    <title>{{ page.meta.title }}</title>
+  {% else %}
+    {{ super() }}
+  {% endif %}
+{% endblock %}
+
+{% block site_meta %}
+  {{ super() }}
+  {% if page and page.meta and page.meta.title %}
+    <meta property="og:title" content="{{ page.meta.title }}">
+  {% elif page and page.title %}
+    <meta property="og:title" content="{{ page.title }} — {{ config.site_name }}">
+  {% else %}
+    <meta property="og:title" content="{{ config.site_name }}">
+  {% endif %}
+  {% if page and page.meta and page.meta.description %}
+    <meta property="og:description" content="{{ page.meta.description }}">
+  {% elif config.site_description %}
+    <meta property="og:description" content="{{ config.site_description }}">
+  {% endif %}
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="{{ config.site_url }}assets/social-preview.png">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="{{ config.site_url }}assets/social-preview.png">
+  {% if page and page.canonical_url %}
+    <meta property="og:url" content="{{ page.canonical_url }}">
+  {% endif %}
+
+  {% if page and page.is_homepage %}
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareSourceCode",
+        "name": "zapret2-wrt",
+        "description": "Нативный пакет OpenWrt для zapret2 (nfqws2 v1.0.9 + Lua) с пресетами Flowseal 2.0+, веб-интерфейсом LuCI (RU/EN), fw4/nftables, встроенным тестером стратегий для YouTube и Discord и сборками APK/IPK для 11 архитектур.",
+        "url": "https://dadoro.github.io/zapret2-wrt/",
+        "codeRepository": "https://github.com/DaDoro/zapret2-wrt",
+        "downloadUrl": "https://github.com/DaDoro/zapret2-wrt/releases",
+        "programmingLanguage": ["C", "Lua", "Shell", "JavaScript"],
+        "runtimePlatform": "OpenWrt 23.05 / 24.10 / 25.12+",
+        "license": "https://opensource.org/licenses/MIT",
+        "version": "1.0.0",
+        "inLanguage": "ru",
+        "author": {
+          "@type": "Person",
+          "name": "DaDoro",
+          "url": "https://github.com/DaDoro"
+        }
+      }
+    </script>
+  {% elif page and page.file and page.file.src_path == "FAQ.md" %}
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "Почему появляется предупреждение fw4_offload_conflict и как его исправить?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "В OpenWrt глобальный flow_offloading (firewall.@defaults[0].flow_offloading='1') отправляет уже установленные соединения в быстрый путь (fastpath) ядра/железа в обход nftables hook, из-за чего nfqws2 перестаёт получать пакеты этих соединений. zapret2-wrt сам управляет offload безопасно через собственный flowoffload (hardware / software / none). Исправить конфликт можно в 1 клик в LuCI (Обзор или Настройки и диагностика) либо командой ubus call zapret2 fix_fw4_offload."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Видео на YouTube не загружаются (ошибка tls_reset)",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "У некоторых провайдеров дополнительные параметры youtube_ws ломают TLS-рукопожатие. На провайдере МТС встроенный тестер показал: general_ALT13 с youtube_ws=ws-disorder2 / ws-disorder / ws-fake даёт 3/5 (tls_reset на redirector.googlevideo.com и manifest.googlevideo.com), а с youtube_ws=disabled — 5/5. Отключите youtube_ws (zapret2-ctl set-toggle youtube_ws disabled && zapret2-ctl apply --reason youtube) или запустите автоподбор zapret2-ctl test start --mode youtube."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Windows и TCP Timestamps",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Некоторые стратегии используют модификации, зависящие от TCP Timestamps (в статусе отображается tcp_ts_required: true). Если на Windows-клиенте такая стратегия работает нестабильно, включите их от имени администратора командой: netsh int tcp set global timestamps=enabled."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Советы для роутеров с 16 МиБ flash",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Пакет zapret2-wrt (mipsel_24kc) занимает 471.7 KiB (.apk) / 470.5 KiB (.ipk) при бюджете до 700 KiB, а luci-app-zapret2-wrt — 64.0 KiB (.apk) / 64.5 KiB (.ipk) при бюджете до 70 KiB. Если места впритык, установите только CLI без LuCI флагом --no-luci (минимум 650 KiB на /overlay вместо 750 KiB). Для отладки используйте временный 5-минутный debug-лог, редактор списков защищён лимитом 128 KiB, а загрузка пользовательских .bin-фейков ограничена 16 KiB."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Как исключить отдельные устройства LAN (консоль, ТВ, рабочий ПК)?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Исключения применяются на лету в nftables без перезапуска nfqws2. Поддерживаются IP, CIDR и MAC. Настроить их можно в LuCI (Службы → Zapret2 → Списки и устройства) или через CLI: zapret2-ctl devices list, zapret2-ctl devices exclude 192.168.1.50, zapret2-ctl devices exclude AA:BB:CC:DD:EE:FF и zapret2-ctl devices include 192.168.1.50."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Сохраняются ли настройки при обновлении пакета и sysupgrade?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Да. При установке скрипт 90-zapret2-wrt автоматически добавляет в /etc/sysupgrade.conf две записи: /etc/config/zapret2 и /etc/zapret2-wrt/ (списки, фейки, Lua, пресеты, custom.profile, hooks.d/, last-good/)."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Как откатить неудачное изменение и сделать резервную копию?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Перед каждым zapret2-ctl apply создаётся снимок last-good/ и запускается проверка --dry-run. При сбое откат происходит автоматически. Ручной откат выполняется командой zapret2-ctl rollback. Полный экспорт и импорт конфигурации и пользовательских файлов в архиве .tar.gz доступен в LuCI (Настройки и диагностика → Резервное копирование и восстановление) и через ubus-методы backup_export / backup_restore."
+            }
+          }
+        ]
+      }
+    </script>
+  {% endif %}
+{% endblock %}
+
+{% block footer %}
+  {{ super() }}
+  <button type="button" class="z2-top-btn" id="z2-top-btn" aria-label="Вернуться наверх">
+    &#8593; Наверх
+  </button>
+  <script>
+    (function () {
+      var btn = document.getElementById("z2-top-btn");
+      if (!btn) return;
+      function toggle() {
+        btn.classList.toggle("is-visible", window.scrollY > 300);
+      }
+      window.addEventListener("scroll", toggle, { passive: true });
+      btn.addEventListener("click", function () {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      });
+      toggle();
+    })();
+  </script>
+{% endblock %}

@@ -1,0 +1,897 @@
+#!/bin/sh
+# Unified CLI and lifecycle controller for zapret2-wrt
+
+Z2_SHARE_DIR="${Z2_SHARE_DIR:-/usr/share/zapret2-wrt}"
+
+# shellcheck disable=SC1091
+. "$Z2_SHARE_DIR/lib/common.sh"
+# shellcheck disable=SC1091
+. "$Z2_SHARE_DIR/lib/lists.sh"
+# shellcheck disable=SC1091
+. "$Z2_SHARE_DIR/lib/render.sh"
+# shellcheck disable=SC1091
+. "$Z2_SHARE_DIR/lib/status.sh"
+if [ -f "$Z2_SHARE_DIR/lib/nft.sh" ]; then
+	# shellcheck disable=SC1091
+	. "$Z2_SHARE_DIR/lib/nft.sh"
+fi
+if [ -f "$Z2_SHARE_DIR/lib/fakes.sh" ]; then
+	# shellcheck disable=SC1091
+	. "$Z2_SHARE_DIR/lib/fakes.sh"
+fi
+if [ -f "$Z2_SHARE_DIR/lib/bat_import.sh" ]; then
+	# shellcheck disable=SC1091
+	. "$Z2_SHARE_DIR/lib/bat_import.sh"
+fi
+if [ -f "$Z2_SHARE_DIR/lib/devices.sh" ]; then
+	# shellcheck disable=SC1091
+	. "$Z2_SHARE_DIR/lib/devices.sh"
+fi
+if [ -f "$Z2_SHARE_DIR/lib/hooks.sh" ]; then
+	# shellcheck disable=SC1091
+	. "$Z2_SHARE_DIR/lib/hooks.sh"
+fi
+if [ -f "$Z2_SHARE_DIR/lib/watchdog.sh" ]; then
+	# shellcheck disable=SC1091
+	. "$Z2_SHARE_DIR/lib/watchdog.sh"
+fi
+if [ -f "$Z2_SHARE_DIR/lib/tester.sh" ]; then
+	# shellcheck disable=SC1091
+	. "$Z2_SHARE_DIR/lib/tester.sh"
+fi
+if [ -f "$Z2_SHARE_DIR/lib/updater.sh" ]; then
+	# shellcheck disable=SC1091
+	. "$Z2_SHARE_DIR/lib/updater.sh"
+fi
+
+_z2_emit_or_record() {
+	_ev_type="$1"
+	_ev_reason="${2:-}"
+	_ev_prev="${3:-}"
+	if command -v z2_emit_event >/dev/null 2>&1; then
+		z2_emit_event "$_ev_type" "$_ev_reason" "$_ev_prev" || true
+	else
+		z2_record_event "$_ev_type" "$_ev_reason"
+		z2_status_json >/dev/null 2>&1 || true
+	fi
+}
+
+_z2_valid_watchdog_interval() {
+	_wiv="${1:-}"
+	z2_is_uint "$_wiv" || return 1
+	[ "$_wiv" -ge 1 ] && [ "$_wiv" -le 60 ]
+}
+
+_z2_valid_update_interval() {
+	_uiv="${1:-}"
+	z2_is_uint "$_uiv" || return 1
+	[ "$_uiv" -ge 1 ] && [ "$_uiv" -le 168 ]
+}
+
+_z2_valid_presets_repo() {
+	_pr="${1:-}"
+	case "$_pr" in
+		''|'USER/zapret2-wrt')
+			return 0
+			;;
+		http://?*|https://?*)
+			Z2_PR="$_pr" awk 'BEGIN {
+				s = ENVIRON["Z2_PR"]
+				if (s ~ /[ \t\r\n\001-\037\177]/) exit 1
+				if (s !~ /^https?:\/\/[^\/]+/) exit 1
+				exit 0
+			}'
+			return $?
+			;;
+		http://|https://)
+			return 1
+			;;
+		*..*|./*|*/.|.)
+			return 1
+			;;
+	esac
+	Z2_PR="$_pr" awk 'BEGIN {
+		s = ENVIRON["Z2_PR"]
+		if (s !~ /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/) exit 1
+		exit 0
+	}'
+}
+
+_z2_cfg_src() {
+	if [ -n "${Z2_UCI_FILE:-}" ]; then
+		printf '%s\n' "$Z2_UCI_FILE"
+	else
+		printf '%s\n' "$Z2_CONFIG_FILE"
+	fi
+}
+
+_z2_nft_ok() {
+	if command -v z2_nft_table_exists >/dev/null 2>&1; then
+		z2_nft_table_exists >/dev/null 2>&1
+		return $?
+	fi
+	if command -v nft >/dev/null 2>&1; then
+		nft list table inet "$Z2_NFT_TABLE" >/dev/null 2>&1
+		return $?
+	fi
+	return 0
+}
+
+_z2_snapshot_last_good() {
+	lg_dir="$Z2_ETC_DIR/last-good"
+	mkdir -p "$lg_dir" || return 1
+	[ -f "$Z2_RUN_DIR/args.conf" ] && cp -f "$Z2_RUN_DIR/args.conf" "$lg_dir/args.conf"
+	[ -f "$Z2_RUN_DIR/ports.env" ] && cp -f "$Z2_RUN_DIR/ports.env" "$lg_dir/ports.env"
+	cfg="$(_z2_cfg_src)"
+	[ -f "$cfg" ] && cp -f "$cfg" "$lg_dir/zapret2"
+	return 0
+}
+
+_z2_restore_last_good() {
+	lg_dir="$Z2_ETC_DIR/last-good"
+	restored=0
+	if [ -f "$lg_dir/args.conf" ]; then
+		mkdir -p "$Z2_RUN_DIR"
+		cp -f "$lg_dir/args.conf" "$Z2_RUN_DIR/args.conf"
+		restored=1
+	fi
+	if [ -f "$lg_dir/ports.env" ]; then
+		mkdir -p "$Z2_RUN_DIR"
+		cp -f "$lg_dir/ports.env" "$Z2_RUN_DIR/ports.env"
+	fi
+	if [ -f "$lg_dir/zapret2" ]; then
+		cfg="$(_z2_cfg_src)"
+		cfg_dir="${cfg%/*}"
+		[ "$cfg_dir" != "$cfg" ] && mkdir -p "$cfg_dir"
+		cp -f "$lg_dir/zapret2" "$cfg" 2>/dev/null || true
+	fi
+	[ "$restored" -eq 1 ]
+}
+
+_z2_do_rollback() {
+	rb_reason="${1:-manual}"
+	rb_prev="${2:-}"
+	if _z2_restore_last_good; then
+		z2_log warn "rolling back to last-good config ($rb_reason)"
+		Z2_SUPPRESS_INIT_EVENT=1 "$Z2_INIT_SCRIPT" restart >/dev/null 2>&1 || true
+		_z2_emit_or_record rollback "$rb_reason" "$rb_prev"
+		printf 'zapret2-ctl: rolled back to last-good (%s)\n' "$rb_reason" >&2
+		return 0
+	fi
+	z2_log err "rollback requested but no last-good snapshot exists ($rb_reason)"
+	_z2_emit_or_record rollback "${rb_reason} (no last-good)" "$rb_prev"
+	printf 'zapret2-ctl: no last-good snapshot to restore (%s)\n' "$rb_reason" >&2
+	return 1
+}
+
+_z2_runtime_check() {
+	pid="$(z2_nfqws2_pid 2>/dev/null || true)"
+	if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then
+		printf 'nfqws2 process is not running\n'
+		return 1
+	fi
+	if [ -r "$Z2_NFQUEUE_PROC" ]; then
+		if ! Z2_Q="$Z2_QNUM" awk '$1 == ENVIRON["Z2_Q"] { found = 1; exit } END { exit (found ? 0 : 1) }' "$Z2_NFQUEUE_PROC"; then
+			printf 'nfnetlink_queue %s not registered\n' "$Z2_QNUM"
+			return 1
+		fi
+	fi
+	if ! _z2_nft_ok; then
+		printf 'nftables table inet %s is missing\n' "$Z2_NFT_TABLE"
+		return 1
+	fi
+	return 0
+}
+
+cmd_render() {
+	z2_prepare_lists || return 1
+	z2_render "$Z2_RUN_DIR/args.conf" "$Z2_RUN_DIR/ports.env"
+}
+
+cmd_validate() {
+	if [ "$#" -ge 1 ]; then
+		z2_validate "$1" "${2:-}"
+		return $?
+	fi
+	mkdir -p "$Z2_RUN_DIR" || return 1
+	tmp_args="$Z2_RUN_DIR/args.conf.check.$$"
+	tmp_ports="$Z2_RUN_DIR/ports.env.check.$$"
+	trap 'rm -f "$tmp_args" "$tmp_ports"' EXIT INT TERM
+	z2_prepare_lists || { rm -f "$tmp_args" "$tmp_ports"; return 1; }
+	z2_render "$tmp_args" "$tmp_ports" || { rm -f "$tmp_args" "$tmp_ports"; return 1; }
+	z2_validate "$tmp_args" "$tmp_ports"
+	rc=$?
+	rm -f "$tmp_args" "$tmp_ports"
+	trap - EXIT INT TERM
+	return $rc
+}
+
+cmd_apply() {
+	reason="manual"
+	while [ "$#" -gt 0 ]; do
+		case "$1" in
+			--reason)
+				shift
+				reason="${1:-manual}"
+				;;
+			--reason=*)
+				reason="${1#--reason=}"
+				;;
+			*)
+				printf 'zapret2-ctl apply: unknown option: %s\n' "$1" >&2
+				return 1
+				;;
+		esac
+		shift
+	done
+
+	if [ "${Z2_TESTER_INTERNAL:-0}" != "1" ] && command -v z2_test_is_running >/dev/null 2>&1 && z2_test_is_running; then
+		printf 'zapret2-ctl apply: strategy test is running; stop it first\n' >&2
+		return 1
+	fi
+
+	if ! z2_lock_acquire; then
+		printf 'zapret2-ctl apply: could not acquire lock\n' >&2
+		return 1
+	fi
+
+	new_args="$Z2_RUN_DIR/args.conf.new"
+	new_ports="$Z2_RUN_DIR/ports.env.new"
+	trap 'rm -f "$new_args" "$new_ports"; z2_lock_release' EXIT INT TERM
+
+	if ! z2_prepare_lists; then
+		z2_log err "apply failed preparing lists"
+		return 1
+	fi
+
+	if ! z2_render "$new_args" "$new_ports"; then
+		z2_log err "apply failed rendering config"
+		return 1
+	fi
+
+	if ! z2_validate "$new_args" "$new_ports"; then
+		rm -f "$new_args" "$new_ports"
+		z2_log err "apply aborted: validation failed (running service untouched)"
+		return 1
+	fi
+
+	# Snapshot currently active config if no last-good exists or current service is healthy
+	if [ -f "$Z2_RUN_DIR/args.conf" ]; then
+		if [ ! -f "$Z2_ETC_DIR/last-good/args.conf" ]; then
+			_z2_snapshot_last_good || true
+		elif z2_nfqws2_pid >/dev/null 2>&1 && _z2_nft_ok; then
+			_z2_snapshot_last_good || true
+		fi
+	fi
+
+	prev_strategy=""
+	if [ -r "$Z2_RUN_DIR/ports.env" ]; then
+		prev_strategy="$(
+			PRESET_ID=""
+			# shellcheck disable=SC1090
+			. "$Z2_RUN_DIR/ports.env" >/dev/null 2>&1 || true
+			printf '%s' "$PRESET_ID"
+		)"
+	fi
+	if [ -z "$prev_strategy" ]; then
+		prev_strategy="$(z2_uci_get main preset "")"
+	fi
+
+	mv -f "$new_args" "$Z2_RUN_DIR/args.conf" || return 1
+	mv -f "$new_ports" "$Z2_RUN_DIR/ports.env" || return 1
+
+	restart_ok=1
+	if ! Z2_SUPPRESS_INIT_EVENT=1 "$Z2_INIT_SCRIPT" restart; then
+		restart_ok=0
+	fi
+
+	if [ "$restart_ok" -eq 0 ]; then
+		_z2_do_rollback "init restart failed" "$prev_strategy" || true
+		return 2
+	fi
+
+	if [ "${Z2_SKIP_RUNTIME_CHECKS:-0}" != "1" ]; then
+		sleep 2
+		fail_reason="$(_z2_runtime_check)"
+		if [ "$?" -ne 0 ]; then
+			_z2_do_rollback "$fail_reason" "$prev_strategy" || true
+			return 2
+		fi
+	fi
+
+	_z2_snapshot_last_good || true
+	_z2_emit_or_record strategy_changed "$reason" "$prev_strategy"
+	return 0
+}
+
+cmd_rollback() {
+	if ! z2_lock_acquire; then
+		printf 'zapret2-ctl rollback: could not acquire lock\n' >&2
+		return 1
+	fi
+	trap 'z2_lock_release' EXIT INT TERM
+	_z2_do_rollback "manual"
+}
+
+cmd_init_action() {
+	action="$1"
+	Z2_SUPPRESS_INIT_EVENT=1 "$Z2_INIT_SCRIPT" "$action"
+	rc=$?
+	if [ "$rc" -eq 0 ]; then
+		case "$action" in
+			start) _z2_emit_or_record started "manual" ;;
+			stop) _z2_emit_or_record stopped "manual" ;;
+			restart|reload) _z2_emit_or_record reloaded "manual" ;;
+		esac
+	fi
+	return $rc
+}
+
+cmd_nft_action() {
+	fn="$1"
+	if ! command -v "$fn" >/dev/null 2>&1; then
+		printf 'zapret2-ctl: nft module function %s not available\n' "$fn" >&2
+		return 1
+	fi
+	"$fn"
+}
+
+_z2_require_fn() {
+	fn="$1"
+	if ! command -v "$fn" >/dev/null 2>&1; then
+		printf 'zapret2-ctl: module function %s not available\n' "$fn" >&2
+		return 1
+	fi
+	return 0
+}
+
+cmd_list() {
+	sub="${1:-}"
+	if [ -z "$sub" ]; then
+		printf 'Usage: zapret2-ctl list <clean|add|remove|show|stats> [...]\n' >&2
+		return 1
+	fi
+	shift
+	case "$sub" in
+		clean)
+			_z2_require_fn z2_list_clean || return 1
+			z2_list_clean "$@"
+			;;
+		add)
+			if [ "$#" -lt 2 ]; then
+				printf 'Usage: zapret2-ctl list add <name> <entry...>\n' >&2
+				return 1
+			fi
+			_z2_require_fn z2_list_add || return 1
+			z2_list_add "$@"
+			;;
+		remove)
+			if [ "$#" -lt 2 ]; then
+				printf 'Usage: zapret2-ctl list remove <name> <entry...>\n' >&2
+				return 1
+			fi
+			_z2_require_fn z2_list_remove || return 1
+			z2_list_remove "$@"
+			;;
+		show)
+			if [ "$#" -lt 1 ]; then
+				printf 'Usage: zapret2-ctl list show <name> [--system|--runtime]\n' >&2
+				return 1
+			fi
+			_z2_require_fn z2_list_show || return 1
+			z2_list_show "$@"
+			;;
+		stats)
+			_z2_require_fn z2_list_stats || return 1
+			z2_list_stats "$@"
+			;;
+		*)
+			printf 'zapret2-ctl list: unknown subcommand: %s\n' "$sub" >&2
+			printf 'Usage: zapret2-ctl list <clean|add|remove|show|stats> [...]\n' >&2
+			return 1
+			;;
+	esac
+}
+
+cmd_check_domain() {
+	if [ "$#" -lt 1 ]; then
+		printf 'Usage: zapret2-ctl check-domain <host_or_url> [--json]\n' >&2
+		return 1
+	fi
+	_z2_require_fn z2_check_domain || return 1
+	z2_check_domain "$@"
+}
+
+cmd_fakes() {
+	sub="${1:-}"
+	if [ -z "$sub" ]; then
+		printf 'Usage: zapret2-ctl fakes <list [--json]|set <discord|game> <name>>\n' >&2
+		return 1
+	fi
+	shift
+	case "$sub" in
+		list)
+			_z2_require_fn z2_fakes_list || return 1
+			z2_fakes_list "$@"
+			;;
+		set)
+			if [ "$#" -ne 2 ]; then
+				printf 'Usage: zapret2-ctl fakes set <discord|game> <name>\n' >&2
+				return 1
+			fi
+			_z2_require_fn z2_fakes_set || return 1
+			z2_fakes_set "$@"
+			;;
+		*)
+			printf 'zapret2-ctl fakes: unknown subcommand: %s\n' "$sub" >&2
+			printf 'Usage: zapret2-ctl fakes <list [--json]|set <discord|game> <name>>\n' >&2
+			return 1
+			;;
+	esac
+}
+
+cmd_presets() {
+	_z2_require_fn z2_presets_list || return 1
+	z2_presets_list "$@"
+}
+
+cmd_set_toggle() {
+	if [ "$#" -ne 2 ]; then
+		printf 'Usage: zapret2-ctl set-toggle <key> <value>\n' >&2
+		return 1
+	fi
+	key="$1"
+	val="$2"
+	sync_watchdog=0
+	sync_update_cron=0
+
+	case "$key" in
+		preset)
+			if ! z2_find_preset "$val" >/dev/null 2>&1; then
+				printf 'zapret2-ctl set-toggle: unknown preset: %s\n' "$val" >&2
+				return 1
+			fi
+			z2_uci_set main mode preset || return 1
+			z2_uci_set main preset "$val" || return 1
+			;;
+		mode)
+			case "$val" in
+				preset|expert) ;;
+				*)
+					printf 'zapret2-ctl set-toggle: invalid mode (expected preset|expert): %s\n' "$val" >&2
+					return 1
+					;;
+			esac
+			z2_uci_set main mode "$val" || return 1
+			;;
+		game_filter)
+			case "$val" in
+				disabled|tcp|udp|all) ;;
+				*)
+					printf 'zapret2-ctl set-toggle: invalid game_filter (expected disabled|tcp|udp|all): %s\n' "$val" >&2
+					return 1
+					;;
+			esac
+			z2_uci_set flowseal game_filter "$val" || return 1
+			;;
+		game_ports_tcp|game_ports_udp)
+			if [ -z "$val" ] || ! z2_validate_port_spec "$val"; then
+				printf 'zapret2-ctl set-toggle: invalid %s port spec: %s\n' "$key" "$val" >&2
+				return 1
+			fi
+			z2_uci_set flowseal "$key" "$val" || return 1
+			;;
+		ipset_mode)
+			case "$val" in
+				none|loaded|any) ;;
+				*)
+					printf 'zapret2-ctl set-toggle: invalid ipset_mode (expected none|loaded|any): %s\n' "$val" >&2
+					return 1
+					;;
+			esac
+			z2_uci_set flowseal ipset_mode "$val" || return 1
+			;;
+		youtube_ws)
+			case "$val" in
+				disabled|ws-disorder|ws-disorder2|ws-fake) ;;
+				*)
+					printf 'zapret2-ctl set-toggle: invalid youtube_ws (expected disabled|ws-disorder|ws-disorder2|ws-fake): %s\n' "$val" >&2
+					return 1
+					;;
+			esac
+			z2_uci_set flowseal youtube_ws "$val" || return 1
+			;;
+		autohostlist)
+			case "$val" in
+				0|1) ;;
+				*)
+					printf 'zapret2-ctl set-toggle: invalid autohostlist (expected 0|1): %s\n' "$val" >&2
+					return 1
+					;;
+			esac
+			z2_uci_set main autohostlist "$val" || return 1
+			;;
+		flowoffload)
+			case "$val" in
+				donttouch|none|software|hardware) ;;
+				*)
+					printf 'zapret2-ctl set-toggle: invalid flowoffload (expected donttouch|none|software|hardware): %s\n' "$val" >&2
+					return 1
+					;;
+			esac
+			z2_uci_set network flowoffload "$val" || return 1
+			;;
+		active_fake_discord)
+			_z2_require_fn z2_fakes_set || return 1
+			z2_fakes_set discord "$val" || return 1
+			;;
+		active_fake_game)
+			_z2_require_fn z2_fakes_set || return 1
+			z2_fakes_set game "$val" || return 1
+			;;
+		debug_log)
+			case "$val" in
+				0|1) ;;
+				*)
+					printf 'zapret2-ctl set-toggle: invalid debug_log (expected 0|1): %s\n' "$val" >&2
+					return 1
+					;;
+			esac
+			z2_uci_set main debug_log "$val" || return 1
+			;;
+		extra_ports_tcp|extra_ports_udp)
+			if [ -n "$val" ] && ! z2_validate_port_spec "$val"; then
+				printf 'zapret2-ctl set-toggle: invalid %s port spec: %s\n' "$key" "$val" >&2
+				return 1
+			fi
+			z2_uci_set network "$key" "$val" || return 1
+			;;
+		hooks_enabled)
+			case "$val" in
+				0|1) ;;
+				*)
+					printf 'zapret2-ctl set-toggle: invalid hooks_enabled (expected 0|1): %s\n' "$val" >&2
+					return 1
+					;;
+			esac
+			z2_uci_set hooks enabled "$val" || return 1
+			;;
+		ubus_events)
+			case "$val" in
+				0|1) ;;
+				*)
+					printf 'zapret2-ctl set-toggle: invalid ubus_events (expected 0|1): %s\n' "$val" >&2
+					return 1
+					;;
+			esac
+			z2_uci_set hooks ubus_events "$val" || return 1
+			;;
+		watchdog)
+			case "$val" in
+				0|1) ;;
+				*)
+					printf 'zapret2-ctl set-toggle: invalid watchdog (expected 0|1): %s\n' "$val" >&2
+					return 1
+					;;
+			esac
+			z2_uci_set hooks watchdog "$val" || return 1
+			sync_watchdog=1
+			;;
+		watchdog_interval)
+			if ! _z2_valid_watchdog_interval "$val"; then
+				printf 'zapret2-ctl set-toggle: invalid watchdog_interval (expected integer 1..60): %s\n' "$val" >&2
+				return 1
+			fi
+			z2_uci_set hooks watchdog_interval "$val" || return 1
+			sync_watchdog=1
+			;;
+		presets_repo)
+			if ! _z2_valid_presets_repo "$val"; then
+				printf 'zapret2-ctl set-toggle: invalid presets_repo: %s\n' "$val" >&2
+				return 1
+			fi
+			z2_uci_set updates presets_repo "$val" || return 1
+			;;
+		auto_update_lists)
+			case "$val" in
+				0|1) ;;
+				*)
+					printf 'zapret2-ctl set-toggle: invalid auto_update_lists (expected 0|1): %s\n' "$val" >&2
+					return 1
+					;;
+			esac
+			z2_uci_set updates auto_update_lists "$val" || return 1
+			sync_update_cron=1
+			;;
+		auto_update_interval)
+			if ! _z2_valid_update_interval "$val"; then
+				printf 'zapret2-ctl set-toggle: invalid auto_update_interval (expected integer 1..168): %s\n' "$val" >&2
+				return 1
+			fi
+			z2_uci_set updates auto_update_interval "$val" || return 1
+			sync_update_cron=1
+			;;
+		*)
+			printf 'zapret2-ctl set-toggle: unknown key: %s\n' "$key" >&2
+			return 1
+			;;
+	esac
+
+	z2_uci_commit || return 1
+	if [ "$sync_watchdog" -eq 1 ] && command -v z2_watchdog_sync >/dev/null 2>&1; then
+		z2_watchdog_sync || return 1
+	fi
+	if [ "$sync_update_cron" -eq 1 ] && command -v z2_update_cron_sync >/dev/null 2>&1; then
+		z2_update_cron_sync || return 1
+	fi
+}
+
+cmd_import_bat() {
+	if [ "$#" -lt 1 ]; then
+		printf 'Usage: zapret2-ctl import-bat <file|-> [--name <n>] [--id <id>] [--preview|--json|--save-preset <id>|--save-custom]\n' >&2
+		return 1
+	fi
+	_z2_require_fn z2_import_bat || return 1
+	z2_import_bat "$@"
+}
+
+cmd_devices() {
+	sub="${1:-}"
+	if [ -z "$sub" ]; then
+		printf 'Usage: zapret2-ctl devices <list [--json]|exclude <ip|mac>|include <ip|mac>>\n' >&2
+		return 1
+	fi
+	shift
+	case "$sub" in
+		list)
+			_z2_require_fn z2_devices_list || return 1
+			z2_devices_list "$@"
+			;;
+		exclude)
+			if [ "$#" -ne 1 ]; then
+				printf 'Usage: zapret2-ctl devices exclude <ip|mac>\n' >&2
+				return 1
+			fi
+			_z2_require_fn z2_devices_exclude || return 1
+			z2_devices_exclude "$@"
+			;;
+		include)
+			if [ "$#" -ne 1 ]; then
+				printf 'Usage: zapret2-ctl devices include <ip|mac>\n' >&2
+				return 1
+			fi
+			_z2_require_fn z2_devices_include || return 1
+			z2_devices_include "$@"
+			;;
+		*)
+			printf 'zapret2-ctl devices: unknown subcommand: %s\n' "$sub" >&2
+			printf 'Usage: zapret2-ctl devices <list [--json]|exclude <ip|mac>|include <ip|mac>>\n' >&2
+			return 1
+			;;
+	esac
+}
+
+cmd_hooks() {
+	sub="${1:-list}"
+	[ "$#" -gt 0 ] && shift
+	case "$sub" in
+		list)
+			_z2_require_fn z2_hooks_list || return 1
+			z2_hooks_list "$@"
+			;;
+		*)
+			printf 'zapret2-ctl hooks: unknown subcommand: %s\n' "$sub" >&2
+			printf 'Usage: zapret2-ctl hooks list [--json]\n' >&2
+			return 1
+			;;
+	esac
+}
+
+cmd_hook_test() {
+	_z2_require_fn z2_hook_test || return 1
+	z2_hook_test "$@"
+}
+
+cmd_watchdog() {
+	sub="${1:-run}"
+	[ "$#" -gt 0 ] && shift
+	case "$sub" in
+		run)
+			_z2_require_fn z2_watchdog_run || return 1
+			z2_watchdog_run "$@"
+			;;
+		sync)
+			_z2_require_fn z2_watchdog_sync || return 1
+			z2_watchdog_sync "$@"
+			;;
+		enable)
+			if [ "$#" -gt 1 ]; then
+				printf 'Usage: zapret2-ctl watchdog enable [interval]\n' >&2
+				return 1
+			fi
+			if [ "$#" -eq 1 ]; then
+				if ! _z2_valid_watchdog_interval "$1"; then
+					printf 'zapret2-ctl watchdog: invalid interval (expected integer 1..60): %s\n' "$1" >&2
+					return 1
+				fi
+				z2_uci_set hooks watchdog_interval "$1" || return 1
+			fi
+			z2_uci_set hooks watchdog 1 || return 1
+			z2_uci_commit || return 1
+			_z2_require_fn z2_watchdog_sync || return 1
+			z2_watchdog_sync
+			;;
+		disable)
+			z2_uci_set hooks watchdog 0 || return 1
+			z2_uci_commit || return 1
+			_z2_require_fn z2_watchdog_sync || return 1
+			z2_watchdog_sync
+			;;
+		status)
+			_z2_require_fn z2_watchdog_status || return 1
+			z2_watchdog_status "$@"
+			;;
+		*)
+			printf 'zapret2-ctl watchdog: unknown subcommand: %s\n' "$sub" >&2
+			printf 'Usage: zapret2-ctl watchdog [run|sync|enable [interval]|disable|status [--json]]\n' >&2
+			return 1
+			;;
+	esac
+}
+
+cmd_test() {
+	sub="${1:-}"
+	if [ -z "$sub" ]; then
+		printf 'Usage: zapret2-ctl test <start|status|stop|report|apply> [...]\n' >&2
+		return 1
+	fi
+	shift
+	case "$sub" in
+		start)
+			_z2_require_fn z2_test_start || return 1
+			z2_test_start "$@"
+			;;
+		status)
+			_z2_require_fn z2_test_status || return 1
+			z2_test_status "$@"
+			;;
+		stop)
+			_z2_require_fn z2_test_stop || return 1
+			z2_test_stop "$@"
+			;;
+		report)
+			_z2_require_fn z2_test_report || return 1
+			z2_test_report "$@"
+			;;
+		apply)
+			_z2_require_fn z2_test_apply || return 1
+			z2_test_apply "$@"
+			;;
+		*)
+			printf 'zapret2-ctl test: unknown subcommand: %s\n' "$sub" >&2
+			printf 'Usage: zapret2-ctl test <start|status|stop|report|apply> [...]\n' >&2
+			return 1
+			;;
+	esac
+}
+
+cmd_update() {
+	sub="${1:-}"
+	if [ -z "$sub" ]; then
+		printf 'Usage: zapret2-ctl update <check|presets|sync-cron> [...]\n' >&2
+		return 1
+	fi
+	shift
+	case "$sub" in
+		check)
+			_z2_require_fn z2_update_check || return 1
+			z2_update_check "$@"
+			;;
+		presets)
+			_z2_require_fn z2_update_presets || return 1
+			z2_update_presets "$@"
+			;;
+		sync-cron)
+			_z2_require_fn z2_update_cron_sync || return 1
+			z2_update_cron_sync "$@"
+			;;
+		*)
+			printf 'zapret2-ctl update: unknown subcommand: %s\n' "$sub" >&2
+			printf 'Usage: zapret2-ctl update <check|presets|sync-cron> [...]\n' >&2
+			return 1
+			;;
+	esac
+}
+
+cmd_version() {
+	printf 'zapret2-wrt=%s nfqws2=%s presets=%s\n' \
+		"$(_z2_read_pkg_version)" \
+		"$(_z2_read_nfqws2_version)" \
+		"$(_z2_read_manifest_version)"
+}
+
+cmd_help() {
+	cat <<'EOF'
+Usage: zapret2-ctl <command> [options]
+
+Commands:
+  render                    Prepare runtime lists and render args.conf + ports.env
+  validate [args] [ports]   Validate rendered config via nfqws2 --dry-run and --interpreter
+  apply [--reason <text>]   Validate, snapshot, atomically apply, verify, or auto-rollback
+  rollback                  Restore last-good snapshot and restart service
+  start | stop | restart | reload
+                            Control zapret2-wrt service via init script
+  nft-start | nft-stop | nft-reload
+                            Manage inet zapret2_wrt nftables table
+  status [--json]           Show status (human-readable or schema 1 JSON)
+  list <clean|add|remove|show|stats> [...]
+                            Manage user/system domain and IP lists
+  check-domain <host_or_url> [--json]
+                            Check which strategy profiles match a domain or URL
+  fakes <list [--json]|set <discord|game> <name>>
+                            List available fake payloads or set active discord/game fake
+  presets [--json]          List available strategy presets
+  set-toggle <key> <value>  Validate and commit a UCI setting (deferred apply)
+                            Keys: preset, mode, game_filter, game_ports_tcp,
+                            game_ports_udp, ipset_mode, youtube_ws, autohostlist,
+                            flowoffload, active_fake_discord, active_fake_game,
+                            debug_log, extra_ports_tcp, extra_ports_udp,
+                            hooks_enabled, ubus_events, watchdog, watchdog_interval,
+                            presets_repo, auto_update_lists, auto_update_interval
+  import-bat <file|-> [--name <n>] [--id <id>] [--preview|--json|--save-preset <id>|--save-custom]
+                            Convert and optionally save a Flowseal .bat strategy
+  devices <list [--json]|exclude <ip|mac>|include <ip|mac>>
+                            Discover LAN devices and manage bypass exclusions
+  hooks [list [--json]]     List scripts in hooks.d/ and hook configuration
+  hook-test [--json] [reason]
+                            Emit a synthetic test event to hooks and ubus
+  watchdog [run|sync|enable [interval]|disable|status [--json]]
+                            Run health watchdog, sync cron entry, or toggle watchdog
+  test <start|status|stop|report|apply> [...]
+                            Run safe strategy tester, inspect status/report, or apply winner
+  update <check|presets|sync-cron> [...]
+                            Check for updates, install presets bundle, or sync update cron
+  version                   Show package, nfqws2, and presets versions
+  help                      Show this help message
+EOF
+}
+
+cmd="${1:-help}"
+[ "$#" -gt 0 ] && shift
+
+case "$cmd" in
+	render) cmd_render "$@" ;;
+	validate) cmd_validate "$@" ;;
+	apply) cmd_apply "$@" ;;
+	rollback) cmd_rollback "$@" ;;
+	start|stop|restart|reload) cmd_init_action "$cmd" ;;
+	nft-start) cmd_nft_action z2_nft_start ;;
+	nft-stop) cmd_nft_action z2_nft_stop ;;
+	nft-reload) cmd_nft_action z2_nft_reload ;;
+	status)
+		if [ "${1:-}" = "--json" ]; then
+			z2_status_json
+		else
+			z2_status_human
+		fi
+		;;
+	list) cmd_list "$@" ;;
+	check-domain) cmd_check_domain "$@" ;;
+	fakes) cmd_fakes "$@" ;;
+	presets) cmd_presets "$@" ;;
+	set-toggle) cmd_set_toggle "$@" ;;
+	import-bat) cmd_import_bat "$@" ;;
+	devices) cmd_devices "$@" ;;
+	hooks) cmd_hooks "$@" ;;
+	hook-test) cmd_hook_test "$@" ;;
+	watchdog) cmd_watchdog "$@" ;;
+	test) cmd_test "$@" ;;
+	update) cmd_update "$@" ;;
+	version) cmd_version ;;
+	help|-h|--help) cmd_help ;;
+	*)
+		printf 'zapret2-ctl: unknown command: %s\n' "$cmd" >&2
+		cmd_help >&2
+		exit 1
+		;;
+esac

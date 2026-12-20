@@ -1,0 +1,216 @@
+name: CI Test
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install pytest
+        run: python -m pip install --upgrade pip pytest
+
+      - name: Run unit tests
+        run: pytest -v
+
+      - name: Download and verify zapret2 openwrt-embedded release
+        id: zapret2
+        env:
+          FALLBACK_TAG: v1.0.9
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          WORKDIR="$RUNNER_TEMP/zapret2"
+          mkdir -p "$WORKDIR/extract" "$WORKDIR/lua"
+
+          TAG="$(python - <<'PY'
+          import json
+          import os
+          import urllib.request
+
+          fallback = os.environ["FALLBACK_TAG"]
+          url = "https://api.github.com/repos/bol-van/zapret2/releases/latest"
+          req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json"})
+          token = os.environ.get("GH_TOKEN")
+          if token:
+              req.add_header("Authorization", f"Bearer {token}")
+          try:
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  data = json.load(resp)
+                  tag = (data.get("tag_name") or "").strip()
+                  print(tag or fallback)
+          except Exception:
+              print(fallback)
+          PY
+          )"
+          echo "Using zapret2 release tag: ${TAG}"
+
+          BASE_URL="https://github.com/bol-van/zapret2/releases/download/${TAG}"
+          TARBALL="zapret2-${TAG}-openwrt-embedded.tar.gz"
+          curl -fSL --retry 3 -o "$WORKDIR/$TARBALL" "${BASE_URL}/${TARBALL}"
+          curl -fSL --retry 3 -o "$WORKDIR/sha256sum.txt" "${BASE_URL}/sha256sum.txt"
+
+          tar -tzf "$WORKDIR/$TARBALL" > "$WORKDIR/tar_list.txt"
+          NFQWS_MEMBER="$(grep -E '(^|/)binaries/linux-x86_64/nfqws2$' "$WORKDIR/tar_list.txt" | head -n1)"
+          if [ -z "$NFQWS_MEMBER" ]; then
+            echo "ERROR: binaries/linux-x86_64/nfqws2 not found in ${TARBALL}" >&2
+            exit 1
+          fi
+
+          tar -xzf "$WORKDIR/$TARBALL" -C "$WORKDIR/extract" "$NFQWS_MEMBER"
+          NFQWS_BIN="$WORKDIR/extract/$NFQWS_MEMBER"
+          chmod +x "$NFQWS_BIN"
+
+          # Verify SHA-256 of nfqws2 against sha256sum.txt (fall back to tarball entry if per-binary hash is absent).
+          if grep -Eq 'binaries/linux-x86_64/nfqws2([[:space:]]|$)' "$WORKDIR/sha256sum.txt"; then
+            EXPECTED_HASH="$(grep -E 'binaries/linux-x86_64/nfqws2([[:space:]]|$)' "$WORKDIR/sha256sum.txt" | head -n1 | awk '{print $1}')"
+            echo "${EXPECTED_HASH}  ${NFQWS_BIN}" | sha256sum -c -
+          elif grep -Fq "$TARBALL" "$WORKDIR/sha256sum.txt"; then
+            echo "Per-binary hash not in sha256sum.txt; verifying ${TARBALL} checksum"
+            EXPECTED_HASH="$(grep -F "$TARBALL" "$WORKDIR/sha256sum.txt" | head -n1 | awk '{print $1}')"
+            echo "${EXPECTED_HASH}  ${WORKDIR}/${TARBALL}" | sha256sum -c -
+          else
+            echo "ERROR: neither nfqws2 nor ${TARBALL} found in sha256sum.txt" >&2
+            exit 1
+          fi
+
+          # Extract and decompress lua/*.lua.gz
+          mapfile -t LUA_MEMBERS < <(grep -E '(^|/)lua/[^/]+\.lua\.gz$' "$WORKDIR/tar_list.txt")
+          if [ "${#LUA_MEMBERS[@]}" -eq 0 ]; then
+            echo "ERROR: no lua/*.lua.gz entries found in ${TARBALL}" >&2
+            exit 1
+          fi
+          tar -xzf "$WORKDIR/$TARBALL" -C "$WORKDIR/extract" "${LUA_MEMBERS[@]}"
+          for gz in "${LUA_MEMBERS[@]}"; do
+            cp "$WORKDIR/extract/$gz" "$WORKDIR/lua/$(basename "$gz")"
+          done
+          gunzip -f "$WORKDIR/lua/"*.lua.gz
+
+          echo "tarball=$WORKDIR/$TARBALL" >> "$GITHUB_OUTPUT"
+          echo "nfqws2=${NFQWS_BIN}" >> "$GITHUB_OUTPUT"
+          echo "lua_dir=$WORKDIR/lua" >> "$GITHUB_OUTPUT"
+
+      - name: Shallow clone Flowseal/zapret-discord-youtube
+        run: |
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/flowseal"
+          git clone --depth 1 https://github.com/Flowseal/zapret-discord-youtube.git "$RUNNER_TEMP/flowseal"
+
+      - name: Convert Flowseal presets and validate with nfqws2 dry-run
+        id: flowseal_bundle
+        run: |
+          set -euo pipefail
+          BUNDLE_DIR="$RUNNER_TEMP/flowseal-bundle"
+          python tools/flowseal-converter/convert.py \
+            --input "$RUNNER_TEMP/flowseal" \
+            --output "$BUNDLE_DIR"
+          python tools/flowseal-converter/validate_dryrun.py \
+            --bundle "$BUNDLE_DIR" \
+            --nfqws2 "${{ steps.zapret2.outputs.nfqws2 }}" \
+            --zapret2-lua "${{ steps.zapret2.outputs.lua_dir }}"
+          echo "bundle_dir=$BUNDLE_DIR" >> "$GITHUB_OUTPUT"
+
+      - name: Packaging smoke test and flash budget check
+        run: |
+          set -euo pipefail
+          SMOKE_DIR="$RUNNER_TEMP/pkg-smoke"
+          rm -rf "$SMOKE_DIR"
+          mkdir -p "$SMOKE_DIR/core-apk" "$SMOKE_DIR/core-ipk" "$SMOKE_DIR/luci-apk" "$SMOKE_DIR/luci-ipk"
+
+          python tools/build-apk.py \
+            --package zapret2-wrt \
+            --arch mipsel_24kc \
+            --version 0.0.0-r1 \
+            --zapret2-tarball "${{ steps.zapret2.outputs.tarball }}" \
+            --bundle "${{ steps.flowseal_bundle.outputs.bundle_dir }}" \
+            --output-dir "$SMOKE_DIR/core-apk"
+
+          python tools/build-ipk.py \
+            --package zapret2-wrt \
+            --arch mipsel_24kc \
+            --version 0.0.0-r1 \
+            --zapret2-tarball "${{ steps.zapret2.outputs.tarball }}" \
+            --bundle "${{ steps.flowseal_bundle.outputs.bundle_dir }}" \
+            --output-dir "$SMOKE_DIR/core-ipk"
+
+          python tools/build-apk.py \
+            --package luci-app-zapret2-wrt \
+            --arch noarch \
+            --version 0.0.0-r1 \
+            --output-dir "$SMOKE_DIR/luci-apk"
+
+          python tools/build-ipk.py \
+            --package luci-app-zapret2-wrt \
+            --arch all \
+            --version 0.0.0-r1 \
+            --output-dir "$SMOKE_DIR/luci-ipk"
+
+          python - "$SMOKE_DIR" <<'PY'
+          import sys
+          from pathlib import Path
+
+          smoke = Path(sys.argv[1])
+          checks = [
+              ("core-apk", "*.apk", 716800, "zapret2-wrt mipsel_24kc APK"),
+              ("core-ipk", "*.ipk", 716800, "zapret2-wrt mipsel_24kc IPK"),
+              ("luci-apk", "*.apk", 71680, "luci-app-zapret2-wrt noarch APK"),
+              ("luci-ipk", "*.ipk", 71680, "luci-app-zapret2-wrt all IPK"),
+          ]
+          failed = False
+          for subdir, pattern, limit, label in checks:
+              matches = sorted((smoke / subdir).glob(pattern))
+              if len(matches) != 1:
+                  print(f"ERROR: Expected 1 artifact for {label} in {subdir}/{pattern}, found {len(matches)}", file=sys.stderr)
+                  failed = True
+                  continue
+              size = matches[0].stat().st_size
+              status = "OK" if size <= limit else "EXCEEDED"
+              print(f"{label}: {matches[0].name} = {size} B / {limit} B ({size * 100.0 / limit:.1f}%) [{status}]")
+              if size > limit:
+                  failed = True
+          if failed:
+              sys.exit(1)
+          PY
+
+      - name: ShellCheck POSIX shell scripts
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          SH_FILES=(
+            packages/zapret2-wrt/files/usr/share/zapret2-wrt/lib/*.sh
+            packages/zapret2-wrt/files/usr/bin/zapret2-ctl
+            packages/zapret2-wrt/files/etc/init.d/zapret2-wrt
+            packages/zapret2-wrt/files/etc/hotplug.d/iface/90-zapret2-wrt
+            packages/zapret2-wrt/files/etc/uci-defaults/90-zapret2-wrt
+            luci-app-zapret2-wrt/root/usr/libexec/rpcd/zapret2
+            scripts/install.sh
+          )
+          if [ "${#SH_FILES[@]}" -eq 0 ]; then
+            echo "ERROR: No shell scripts matched ShellCheck list." >&2
+            exit 1
+          fi
+          for f in "${SH_FILES[@]}"; do
+            if [ ! -f "$f" ]; then
+              echo "ERROR: Missing shell script: $f" >&2
+              exit 1
+            fi
+          done
+          printf 'Checking %d shell scripts...\n' "${#SH_FILES[@]}"
+          shellcheck -s sh -S error "${SH_FILES[@]}"

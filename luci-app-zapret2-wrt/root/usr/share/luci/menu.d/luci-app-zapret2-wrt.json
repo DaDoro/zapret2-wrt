@@ -1,0 +1,53 @@
+{
+	"admin/services/zapret2": {
+		"title": "Zapret2",
+		"order": 60,
+		"action": {
+			"type": "firstchild"
+		},
+		"depends": {
+			"acl": [ "luci-app-zapret2-wrt" ],
+			"uci": { "zapret2": true }
+		}
+	},
+	"admin/services/zapret2/overview": {
+		"title": "Overview",
+		"order": 10,
+		"action": {
+			"type": "view",
+			"path": "zapret2/overview"
+		}
+	},
+	"admin/services/zapret2/strategies": {
+		"title": "Strategies",
+		"order": 20,
+		"action": {
+			"type": "view",
+			"path": "zapret2/strategies"
+		}
+	},
+	"admin/services/zapret2/tester": {
+		"title": "Strategy Tester",
+		"order": 30,
+		"action": {
+			"type": "view",
+			"path": "zapret2/tester"
+		}
+	},
+	"admin/services/zapret2/lists": {
+		"title": "Lists & Devices",
+		"order": 40,
+		"action": {
+			"type": "view",
+			"path": "zapret2/lists"
+		}
+	},
+	"admin/services/zapret2/settings": {
+		"title": "Settings & Diagnostics",
+		"order": 50,
+		"action": {
+			"type": "view",
+			"path": "zapret2/settings"
+		}
+	}
+}

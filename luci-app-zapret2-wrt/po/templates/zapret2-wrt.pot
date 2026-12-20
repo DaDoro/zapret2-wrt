@@ -1,0 +1,2045 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: luci-app-zapret2-wrt\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: \n"
+
+#: luci-app-zapret2-wrt/root/usr/share/luci/menu.d/luci-app-zapret2-wrt.json
+msgid "Zapret2"
+msgstr ""
+
+#: luci-app-zapret2-wrt/root/usr/share/luci/menu.d/luci-app-zapret2-wrt.json
+msgid "Overview"
+msgstr ""
+
+#: luci-app-zapret2-wrt/root/usr/share/luci/menu.d/luci-app-zapret2-wrt.json
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Strategies"
+msgstr ""
+
+#: luci-app-zapret2-wrt/root/usr/share/luci/menu.d/luci-app-zapret2-wrt.json
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Strategy Tester"
+msgstr ""
+
+#: luci-app-zapret2-wrt/root/usr/share/luci/menu.d/luci-app-zapret2-wrt.json
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Lists & Devices"
+msgstr ""
+
+#: luci-app-zapret2-wrt/root/usr/share/luci/menu.d/luci-app-zapret2-wrt.json
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Settings & Diagnostics"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Running"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+msgid "Degraded"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+msgid "Stopped"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+msgid "Down"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Unknown"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Firewall software offloading conflict"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+msgid "fw4 software flow offloading bypasses NFQUEUE and breaks DPI circumvention. Disable software offloading and use hardware offload mode instead."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+msgid "nfqws2 daemon is not running"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+msgid "The zapret2 packet processor is stopped or crashed. Start or restart the service and inspect logs if it fails again."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+msgid "nftables ruleset missing"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+msgid "The inet zapret2_wrt table is not loaded, so traffic is not being queued to nfqws2. Restart the service to rebuild firewall rules."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+msgid "NFQUEUE packet drops detected"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+msgid "Packets were dropped by the netfilter queue. Consider reducing load, checking CPU usage, or checking queue configuration."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+msgid "Debug logging is enabled"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+msgid "Verbose logging consumes extra CPU and memory. Disable debug logging when troubleshooting is complete."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+msgid "Low flash storage space"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+msgid "Overlay filesystem free space is critically low. Remove unused presets, fakes, or large user lists before upgrading."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+msgid "TCP timestamps required"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+msgid "The active strategy uses TCP timestamp fooling, which requires net.ipv4.tcp_timestamps=1 on the router kernel."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+msgid "kmod-nft-queue kernel module missing"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+msgid "The kernel NFQUEUE module for nftables is not installed or failed to load. Install kmod-nft-queue and restart."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+msgid "Presets bundle may be outdated"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+msgid "A newer preset format or bundle version is available. Review installed presets and update if needed."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+msgid "Notice"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+msgid "Check Diagnostics for additional details."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Unknown error"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+msgid "Copied to clipboard"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+msgid "Failed to copy to clipboard"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+msgid "Discard"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Save & Apply"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+msgid "1 unsaved change"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+msgid "unsaved changes"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Applying..."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Expert"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Preset"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Disabled"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "TCP"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "UDP"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "TCP + UDP"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "None"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Loaded"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Any"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Hardware"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Software"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Do not touch"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Windows client TCP timestamps tip"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "The active strategy uses TCP timestamps. On Windows clients, enable them if needed: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Fix automatically"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Disable debug log"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Restart service"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Open Strategies"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Open Settings"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Open Diagnostics"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "PID %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Not running"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Mode: %s · Strategy: %s · %s · Uptime: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Enabled"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Service started"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Service stopped"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Service restarted"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Service action failed: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Failed to update firewall offloading: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Firewall software offloading disabled and settings applied"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Firewall updated, but apply reported an issue: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Debug logging disabled"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Failed to disable debug logging: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Start"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Stop"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Restart"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Alerts & Recommendations"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Detected health issues and strategy notes"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Active Strategy & Toggles"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Current operating mode, Flowseal options, and active UDP fakes"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Configure Strategies"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Mode"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Strategy"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Game Filter"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "IPSet Filter"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "YouTube WS"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Auto-hostlist"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Active Discord Fake"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Active Game Fake"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Flow Offload"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Excluded Devices"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Live Telemetry"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Versions, process health, and NFQUEUE counters (refreshed every 5 seconds)"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "zapret2-wrt Version"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "nfqws2 Version"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Flowseal Presets"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Uptime"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Memory (RSS)"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Respawn Count"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "NFQUEUE Number"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "TCP Packets"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "UDP Packets"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Queue Dropped"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "User Dropped"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Ports & Last Event"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Active firewall queue ports and most recent lifecycle event"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Active TCP Ports"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Active UDP Ports"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Last Event"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Game TCP Ports"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Game UDP Ports"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Discord UDP Fake"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Game UDP Fake"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Custom Profile"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "%s (%s, %s)"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Active draft"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Inactive"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Active"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Selected"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Custom"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Test winner"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "TCP: %s / UDP: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "No presets match the current filter."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Failed to update %s: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Failed to save custom profile: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Strategy settings saved and applied"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Changes rolled back"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "The new configuration failed runtime checks and Zapret2 automatically rolled back to the last working configuration."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Close"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Validation failed"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "The configuration could not be applied. Your previous running service was left untouched."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "No preset selected"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Failed to export preset: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Preset %s copied to Expert mode draft"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Validation passed"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "nfqws2 --dry-run succeeded with no errors."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Selected fake file is empty"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Fake file exceeds the 16384 byte limit"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Invalid fake filename. Use letters, digits, dots, underscores, or hyphens ending in .bin"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Failed to encode file data"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Failed to upload fake payload: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Uploaded fake payload: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Failed to read selected file"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Paste Flowseal 2.0+ .bat contents here..."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Failed to read .bat file"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "e.g. my_custom_alt"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "e.g. My Custom ALT"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Preview"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Save as Preset"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Save to Expert Mode"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Paste .bat content or choose a file first."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Preview failed: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Requires TCP timestamps"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Preset Name"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Preset ID"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Profiles"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "TCP Ports"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "UDP Ports"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Profile names: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Preset ID is required to save as a preset."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Preset ID may only contain letters, digits, underscores, and hyphens."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Failed to save preset: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Preset %s saved. Click Save & Apply to activate it."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Failed to save to Expert mode: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Imported to custom profile. Click Save & Apply to activate Expert mode."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Import Flowseal .bat Strategy"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Load from file (.bat or .txt)"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Strategy .bat contents"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Letters, digits, underscores, and hyphens (required for Save as Preset)"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Optional display name"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Preset Mode"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Expert Mode"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Import .bat"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Configure presets repository in Settings → Updates first."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Update Presets"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Update presets from %s to %s?"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Cancel"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Presets updated to %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Update"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Presets are up to date."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Presets: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Choose a Flowseal preset, adjust runtime toggles, or edit a custom nfqws2 profile."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Search presets by name, ID, tag, or port..."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "All"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Expert Mode is active. Selecting a preset below switches the draft back to Preset Mode."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Preset Library"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Click a preset card to select it, then click Save & Apply."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Used when Game Filter is TCP or TCP + UDP"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Used when Game Filter is UDP or TCP + UDP"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Upload custom .bin fake"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Flowseal 2.0+ Toggles"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Filters, YouTube WS mode, auto-hostlist, and UDP fake payloads"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Enable automatic hostlist discovery"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Paste or export nfqws2 arguments here (placeholders like {{LIST_GENERAL}}, {{FAKES_DIR}}, {{LUA_DIR}} are supported)..."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Copy current preset to Expert"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Validate (--dry-run)"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Edit the raw custom.profile passed to nfqws2 when Expert Mode is selected."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Completed"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Cancelled"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Error"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Idle"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "OK"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Timeout"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "TLS/RST"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "DNS"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Strategy %s applied"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Apply failed and was rolled back: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Failed to apply strategy: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Step %d / %d (%d%%)"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Original strategy restored"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "%d ms"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Apply Winner"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Best:"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Waiting for first probe result..."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "No test results yet. Choose a mode and start a test."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Baseline"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Invalid"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Hide"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Details"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Apply"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "No target probe details available."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Target"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "URL"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Status"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "HTTP"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Latency"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Reason"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Score"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "vs Baseline"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Avg Latency"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Actions"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Current Strategy"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Quick (Top Presets)"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "All Presets"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "YouTube / googlevideo"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Custom Domains"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "%s s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Custom URLs (one per line)"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Maximum 30 URLs."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Enter at least one URL to test."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Strategy test started"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Start Test"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Stopping test and restoring original strategy..."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Stop Test"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Your original strategy is restored automatically when the test finishes or is cancelled."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Progress & Summary"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "No report available yet."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Export Report (.txt)"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Refresh"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Results"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "General"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Google / YouTube"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Exclude domains"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "IP Set (all)"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "IP Set (exclude)"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Auto Hostlist"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "User (editable)"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "System (read-only)"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Runtime (read-only)"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "rr3---sn.googlevideo.com or https://..."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Domain or URL to check"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Check"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Check failed: "
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Excluded (%s)"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Not matched"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Normalized:"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Matched Lists"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "List"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Matched Entry"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Source"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Matched Strategy Profiles"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Profile"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Protocol"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Ports"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "This domain did not match any active list or strategy profile."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Enter a domain name or URL to check."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Checking..."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Checking domain..."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Check Domain"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Normalize a domain or URL and test whether it is excluded or matched by active lists and strategy profiles."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "System: %d · User: %d · Runtime: %d"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Loading..."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Loading list content..."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Failed to load list: "
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "%d lines / %s (truncated)"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "%d lines / %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "One IPv4/IPv6 address or CIDR per line..."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "One domain per line (prefix with ^ for exact match)..."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Clean URLs"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Save list"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Cleaned: %d kept, %d removed"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Saving..."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Failed to save list: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Saved %s (%d lines)."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Saved %s (%d lines) and applied changes."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "List saved, but apply failed and was rolled back: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "List saved, but apply failed: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Preview truncated: "
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "This file exceeds the 128 KiB preview limit. Only the first portion is displayed."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Filter displayed lines..."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Filter displayed lines"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "%d / %d shown"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "(no matching lines)"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Enter IPv4/IPv6 addresses or CIDRs to add or remove (one per line)..."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Enter domains to add or remove (one per line)..."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Add entries"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Remove entries"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Enter at least one entry first."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Update failed: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Added %d entries to %s."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Removed %d entries from %s."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Quick Edit (large user list)"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Domain & IP Lists"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Edit user override lists or inspect bundled system and merged runtime lists."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Refresh devices"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "IPv4, CIDR, or MAC (e.g. 192.168.1.50 or aa:bb:cc:dd:ee:ff)"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "IPv4, CIDR, or MAC address to exclude"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Exclude"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Refreshing..."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Device update failed: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Excluded %s. nftables was updated live."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Included %s. nftables was updated live."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Include %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "IP:"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "MAC:"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "No devices are currently excluded."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "No LAN devices discovered."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Excluded"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Include IP"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Exclude IP"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Include MAC"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Exclude MAC"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Excluded by rule"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Hostname"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "IP Address"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "MAC Address"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "State"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Enter an IPv4 address, CIDR, or MAC address."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Exclude failed: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "LAN Device Exclusions"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Bypass zapret2 for specific LAN devices by IPv4, CIDR, or MAC address. Changes update nftables live."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Active Exclusions"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "fw4 software flow offloading bypasses NFQUEUE and breaks DPI circumvention. Disable software offloading and switch to hardware mode."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Hardware (recommended)"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "e.g. 8443,2053"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "e.g. 50000-50100"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "lan"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Empty = auto-detect"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Fixing..."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Failed to fix fw4 offload conflict: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "fw4 offload conflict fixed and applied."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Offload updated, but apply failed and was rolled back: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Offload updated, but apply failed: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "TCP packets out"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "TCP packets in"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "UDP packets out"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "UDP packets in"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "%s must be a non-negative integer."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Failed to stage UCI changes: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Network settings saved and applied."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Settings committed, but apply failed and was rolled back: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Settings committed, but apply failed: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Failed to save network settings: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Network & Offload"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Configure flow offloading, queued ports, packet limits, IPv6, and interfaces."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Use Hardware mode on routers with fw4 offload enabled."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "LAN interfaces"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Space or comma separated list, e.g. lan."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "WAN interfaces"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Leave empty to auto-detect uplink interfaces."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Extra TCP ports"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Additional TCP ports or ranges (e.g. 8443,2053)."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Extra UDP ports"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Additional UDP ports or ranges (e.g. 50000-50100)."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "TCP packets out (pkt_out_tcp)"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "TCP packets in (pkt_in_tcp)"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "UDP packets out (pkt_out_udp)"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "UDP packets in (pkt_in_udp)"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Auto-sync ports from preset"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Disable IPv6"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Filter TTL expired ICMP"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Copy"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Pull API Snippets"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Read live service status from external scripts, dashboards, or monitoring tools."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Refresh JSON"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Live Status JSON"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Inspect the raw JSON payload returned by ubus status."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Live Status JSON Preview"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Save hooks settings"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Send test event"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "No hook scripts installed."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Yes"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "No"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Name"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Path"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Executable"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Size"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Hooks settings saved."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Failed to save hooks settings: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Sending..."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Sending test event..."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Test event failed: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Test event sent (reason: %s, hooks dispatched: %d, ubus sent: %s)."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Test event sent."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Hooks Configuration & Scripts"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Scripts directory: "
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Hooks enabled"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Emit ubus events"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Save Watchdog"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Watchdog interval must be an integer between 1 and 60 minutes."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Failed to update watchdog: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Watchdog settings saved."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Cron Watchdog"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Periodically verify service health and emit events or recover automatically."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Enable cron watchdog"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Interval (minutes, 1–60)"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Cron installed"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Last state"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Last check"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Last issues"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Enable Debug Log (5 min auto-off)"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Disable Debug Log"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Debug: Enabled"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Debug: Disabled"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Failed to change debug log state: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Debug logging enabled (auto-disables in %d min)."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Debug logging disabled."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Temporary Debug Log"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Temporarily enable verbose nfqws2 logging for troubleshooting. Automatically turns off after 5 minutes."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "50 lines"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "100 lines"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "200 lines"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "500 lines"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "No log entries found."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Failed to load logs: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Service Logs (logread)"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Recent zapret2-wrt and nfqws2 log messages."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Click \"Load nftables dump\" to inspect the active inet zapret2_wrt table."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Load nftables dump"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Failed to load nftables dump: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "(empty table)"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Active nftables Rules"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Inspect the live inet zapret2_wrt firewall table."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Rollback to last-good"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Restore the last-known-good configuration snapshot and restart zapret2? Current unsaved changes will be overwritten."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Rolling back..."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Rollback failed: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Rollback completed."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Rolled back to last-good snapshot."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Confirm Rollback"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Rollback"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Revert configuration and lists to the last-known-good snapshot created during the previous successful apply."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Export Backup (.tar.gz)"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Exporting..."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Backup export failed: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Backup exported (%s)."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Restore Backup (.tar.gz)"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Select a .tar.gz backup archive first."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Selected backup archive is empty."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Backup archive exceeds the 256 KiB limit (%s)."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Restore Backup"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Restore archive %s (%s)? Existing /etc/config/zapret2 and /etc/zapret2-wrt files will be overwritten and applied."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Restoring..."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Uploading and restoring backup..."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Failed to read selected file."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Failed to encode archive: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Backup restored and applied successfully."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Backup restored and applied."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Archive extracted, but apply failed."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Backup restore failed."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Backup restore failed: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Confirm Restore"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Backup & Restore"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Export or restore /etc/config/zapret2 and /etc/zapret2-wrt as a .tar.gz archive (max 256 KiB)."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Restore from archive"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Package: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "nfqws2: %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Save Update Settings"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Check for Updates"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Update Presets Now"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Interval must be an integer between 1 and 168 hours."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Update settings saved."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Checking for updates..."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Updates repository is not configured. Enter owner/repo or a bundle URL and save."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Update available: presets %s → %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Presets are up to date (%s)."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Package: %s → %s"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Updating..."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Downloading and verifying presets bundle..."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Presets updated to %s (%d presets)."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Presets updated."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Update failed validation and was rolled back."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Presets update failed."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Updates"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Configure presets source, scheduled updates, and check for new bundles."
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Presets Repository or URL"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Auto-update presets"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Interval (hours)"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Integration (API & Hooks)"
+msgstr ""
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Diagnostics & Backup"
+msgstr ""

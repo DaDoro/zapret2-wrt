@@ -1,0 +1,19 @@
+#!/bin/sh
+
+case "${ACTION:-}" in
+	ifup|ifupdate) ;;
+	*) exit 0 ;;
+esac
+
+case "${INTERFACE:-}" in
+	loopback|lan) exit 0 ;;
+esac
+
+Z2_SHARE_DIR="${Z2_SHARE_DIR:-/usr/share/zapret2-wrt}"
+[ -r "${Z2_SHARE_DIR}/lib/common.sh" ] || exit 0
+. "${Z2_SHARE_DIR}/lib/common.sh"
+
+[ "$(z2_uci_get main enabled 0)" = "1" ] || exit 0
+z2_nfqws2_pid >/dev/null 2>&1 || exit 0
+
+/usr/bin/zapret2-ctl nft-reload >/dev/null 2>&1 &

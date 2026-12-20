@@ -1,0 +1,65 @@
+{
+	"luci-app-zapret2-wrt": {
+		"description": "Grant access to zapret2-wrt LuCI app and rpcd backend",
+		"read": {
+			"ubus": {
+				"zapret2": [
+					"status",
+					"presets",
+					"fakes",
+					"list_stats",
+					"list_show",
+					"check_domain",
+					"devices",
+					"hooks_list",
+					"watchdog_status",
+					"nft_dump",
+					"logs",
+					"custom_profile_get",
+					"backup_export",
+					"test_status",
+					"test_report",
+					"update_check"
+				]
+			},
+			"uci": [
+				"zapret2",
+				"firewall",
+				"network"
+			],
+			"file": {
+				"/var/run/zapret2/status.json": [
+					"read"
+				]
+			}
+		},
+		"write": {
+			"ubus": {
+				"zapret2": [
+					"service_action",
+					"validate",
+					"apply",
+					"rollback",
+					"set_toggle",
+					"list_update",
+					"device_action",
+					"import_bat",
+					"hook_test",
+					"watchdog_set",
+					"fix_fw4_offload",
+					"custom_profile_set",
+					"fake_upload",
+					"debug_temp",
+					"backup_restore",
+					"test_start",
+					"test_stop",
+					"update_presets"
+				]
+			},
+			"uci": [
+				"zapret2",
+				"firewall"
+			]
+		}
+	}
+}

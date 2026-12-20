@@ -1,0 +1,33 @@
+#!/bin/sh
+
+Z2_ETC_DIR="/etc/zapret2-wrt"
+SYSUPGRADE_CONF="/etc/sysupgrade.conf"
+
+mkdir -p \
+	"$Z2_ETC_DIR/lists" \
+	"$Z2_ETC_DIR/fakes" \
+	"$Z2_ETC_DIR/lua" \
+	"$Z2_ETC_DIR/presets" \
+	"$Z2_ETC_DIR/hooks.d" \
+	"$Z2_ETC_DIR/last-good"
+
+for f in \
+	list-general-user.txt \
+	list-google-user.txt \
+	list-exclude-user.txt \
+	ipset-all-user.txt \
+	ipset-exclude-user.txt
+do
+	target="$Z2_ETC_DIR/lists/$f"
+	[ -f "$target" ] || : > "$target"
+done
+
+[ -f "$SYSUPGRADE_CONF" ] || : > "$SYSUPGRADE_CONF"
+
+for entry in /etc/config/zapret2 /etc/zapret2-wrt/; do
+	if ! grep -qxF "$entry" "$SYSUPGRADE_CONF" 2>/dev/null; then
+		printf '%s\n' "$entry" >> "$SYSUPGRADE_CONF"
+	fi
+done
+
+exit 0

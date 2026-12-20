@@ -1,0 +1,74 @@
+site_name: zapret2-wrt
+site_description: Нативный пакет OpenWrt для zapret2 (nfqws2 + Lua) с пресетами Flowseal 2.0+, веб-интерфейсом LuCI, fw4/nftables, тестером стратегий для YouTube и Discord — пакеты APK и IPK для 11 архитектур.
+site_author: DaDoro
+site_url: https://dadoro.github.io/zapret2-wrt/
+
+repo_name: DaDoro/zapret2-wrt
+repo_url: https://github.com/DaDoro/zapret2-wrt
+edit_uri: edit/main/docs/
+
+copyright: Copyright &copy; 2026 DaDoro · MIT License
+
+theme:
+  name: material
+  custom_dir: overrides
+  language: ru
+  features:
+    - navigation.tabs
+    - navigation.tabs.sticky
+    - navigation.sections
+    - navigation.footer
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-7
+        name: Тёмная тема
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-4
+        name: Светлая тема
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - def_list
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+  - toc:
+      permalink: true
+
+extra_css:
+  - stylesheets/extra.css
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/DaDoro/zapret2-wrt
+      name: GitHub
+    - icon: fontawesome/solid/tag
+      link: https://github.com/DaDoro/zapret2-wrt/releases
+      name: Releases
+
+nav:
+  - Главная: index.md
+  - Установка: install.md
+  - LuCI и тестер: luci.md
+  - Миграция: MIGRATION.md
+  - API и хуки: INTEGRATION.md
+  - CLI и UCI: cli.md
+  - FAQ: FAQ.md

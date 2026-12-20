@@ -1,0 +1,21 @@
+* text=auto eol=lf
+
+*.sh     text eol=lf
+*.lua    text eol=lf
+*.py     text eol=lf
+*.js     text eol=lf
+*.json   text eol=lf
+*.yml    text eol=lf
+*.yaml   text eol=lf
+*.md     text eol=lf
+*.txt    text eol=lf
+*.preset text eol=lf
+*.conf   text eol=lf
+*.po     text eol=lf
+*.pot    text eol=lf
+
+*.bin    binary
+*.tar.gz binary
+*.apk    binary
+*.ipk    binary
+*.png    binary
