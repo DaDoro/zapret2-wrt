@@ -554,6 +554,7 @@ def test_rpcd_m4_custom_profile_and_fake_upload() -> None:
         assert "{{LIST_EXCLUDE}}" in cp_preset["content"]
         assert "--qnum=" not in cp_preset["content"]
         assert "--fwmark=" not in cp_preset["content"]
+        assert "--uid=" not in cp_preset["content"]
 
         assert j("CP_GET_BAD_PRESET")["ok"] is False
 

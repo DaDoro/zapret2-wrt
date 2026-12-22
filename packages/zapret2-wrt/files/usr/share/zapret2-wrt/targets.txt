@@ -10,6 +10,8 @@ DiscordCDN            = "https://cdn.discordapp.com"
 DiscordUpdates        = "https://updates.discord.com"
 
 ### YouTube
+# Note: a real local GGC node (rr*---sn-*.googlevideo.com) is automatically
+# discovered and appended at test start unless one is already listed below.
 YouTubeWeb            = "https://www.youtube.com"
 YouTubeShort          = "https://youtu.be"
 YouTubeImage          = "https://i.ytimg.com"

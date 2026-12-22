@@ -3,6 +3,10 @@
 Z2_JOBS_DIR="${Z2_JOBS_DIR:-$Z2_RUN_DIR/jobs}"
 Z2_TEST_PROBE_CMD="${Z2_TEST_PROBE_CMD:-}"
 Z2_TEST_SETTLE_SEC="${Z2_TEST_SETTLE_SEC:-1}"
+Z2_TEST_GGC_HOST="${Z2_TEST_GGC_HOST:-}"
+Z2_TEST_GGC_DISCOVER="${Z2_TEST_GGC_DISCOVER:-auto}"
+Z2_TEST_GGC_FETCH_CMD="${Z2_TEST_GGC_FETCH_CMD:-}"
+Z2_TEST_DNS_CMD="${Z2_TEST_DNS_CMD:-}"
 
 _zt_now_sec() {
 	_zt_ns="$(date +%s 2>/dev/null || echo 0)"
@@ -328,6 +332,159 @@ _zt_normalize_custom_targets_stream() {
 	}'
 }
 
+_zt_ggc_encode_cluster() {
+	Z2_ZT_CLUSTER="${1:-}" awk 'BEGIN {
+		plain  = "0123456789abcdefghijklmnopqrstuvwxyz-"
+		cipher = "7elsz6dkry5cjqx4bipw3ahov29gnu08fmt1-"
+		s = tolower(ENVIRON["Z2_ZT_CLUSTER"])
+		if (s == "") exit 1
+		out = ""
+		len = length(s)
+		for (i = 1; i <= len; i++) {
+			c = substr(s, i, 1)
+			p = index(plain, c)
+			if (p == 0) exit 1
+			out = out substr(cipher, p, 1)
+		}
+		print out
+	}'
+}
+
+_zt_parse_ggc_cluster() {
+	awk '{
+		ln = $0
+		sub(/\r$/, "", ln)
+		arrow = index(ln, "=>")
+		if (arrow == 0) next
+		rest = substr(ln, arrow + 2)
+		sub(/^[ \t]+/, "", rest)
+		sub(/[ \t(].*$/, "", rest)
+		rest = tolower(rest)
+		if (rest ~ /^[a-z0-9][a-z0-9-]*[a-z0-9]$/) {
+			print rest
+			exit 0
+		}
+	}'
+}
+
+_zt_dns_resolves() {
+	_zt_dr_host="${1:-}"
+	[ -n "$_zt_dr_host" ] || return 1
+	if [ -n "$Z2_TEST_DNS_CMD" ]; then
+		"$Z2_TEST_DNS_CMD" "$_zt_dr_host" >/dev/null 2>&1
+		return $?
+	fi
+	if command -v nslookup >/dev/null 2>&1; then
+		nslookup "$_zt_dr_host" >/dev/null 2>&1
+		return $?
+	fi
+	if command -v getent >/dev/null 2>&1; then
+		getent hosts "$_zt_dr_host" >/dev/null 2>&1
+		return $?
+	fi
+	return 0
+}
+
+_zt_fetch_ggc_mapping() {
+	_zt_fgm_url="https://redirector.googlevideo.com/report_mapping?di=no"
+	if [ -n "$Z2_TEST_GGC_FETCH_CMD" ]; then
+		"$Z2_TEST_GGC_FETCH_CMD" "$_zt_fgm_url" 2>/dev/null
+		return $?
+	fi
+	if command -v curl >/dev/null 2>&1; then
+		curl -fsS --connect-timeout 2 --max-time 4 "$_zt_fgm_url" 2>/dev/null
+		return $?
+	fi
+	if command -v uclient-fetch >/dev/null 2>&1; then
+		uclient-fetch -q --timeout=4 -O - "$_zt_fgm_url" 2>/dev/null
+		return $?
+	fi
+	return 1
+}
+
+_zt_discover_ggc_host() {
+	if [ -n "$Z2_TEST_GGC_HOST" ]; then
+		if Z2_ZT_GH="$Z2_TEST_GGC_HOST" awk 'BEGIN {
+			h = ENVIRON["Z2_ZT_GH"]
+			if (index(h, ".") == 0) exit 1
+			if (index(h, "..") > 0) exit 1
+			if (h !~ /^[A-Za-z0-9][A-Za-z0-9.-]*[A-Za-z0-9]$/) exit 1
+			exit 0
+		}'; then
+			printf '%s\n' "$Z2_TEST_GGC_HOST"
+			return 0
+		fi
+		return 1
+	fi
+
+	if [ "$Z2_TEST_GGC_DISCOVER" = "0" ]; then
+		return 1
+	fi
+	if [ "$Z2_TEST_GGC_DISCOVER" != "1" ] && [ -n "$Z2_TEST_PROBE_CMD" ]; then
+		return 1
+	fi
+
+	_zt_dg_cluster="$(_zt_fetch_ggc_mapping 2>/dev/null | _zt_parse_ggc_cluster 2>/dev/null || true)"
+	if [ -n "$_zt_dg_cluster" ]; then
+		_zt_dg_enc="$(_zt_ggc_encode_cluster "$_zt_dg_cluster" 2>/dev/null || true)"
+		if [ -n "$_zt_dg_enc" ]; then
+			for _zt_dg_rr in rr1 rr2 rr3 rr4; do
+				_zt_dg_cand="${_zt_dg_rr}---sn-${_zt_dg_enc}.googlevideo.com"
+				if _zt_dns_resolves "$_zt_dg_cand"; then
+					printf '%s\n' "$_zt_dg_cand"
+					return 0
+				fi
+			done
+		fi
+	fi
+
+	for _zt_dg_fb in \
+		rr1---sn-4g5ednsz.googlevideo.com \
+		rr1---sn-4g5e6nsz.googlevideo.com \
+		rr1---sn-5hnekn7z.googlevideo.com
+	do
+		if _zt_dns_resolves "$_zt_dg_fb"; then
+			printf '%s\n' "$_zt_dg_fb"
+			return 0
+		fi
+	done
+	return 1
+}
+
+_zt_preset_has_googlevideo() {
+	_zt_pgv_file="$(z2_find_preset "${1:-}" 2>/dev/null || true)"
+	[ -n "$_zt_pgv_file" ] && [ -r "$_zt_pgv_file" ] || return 1
+	awk '
+		NR == 1 && substr($0, 1, 3) == "\357\273\277" { $0 = substr($0, 4) }
+		{
+			ln = $0
+			sub(/\r$/, "", ln)
+			sub(/^[ \t]+/, "", ln)
+			sub(/[ \t]+$/, "", ln)
+			if (tolower(ln) ~ /^\[profile:[ \t]*googlevideo([ \t]*\|.*)?\]$/) {
+				found = 1
+				exit
+			}
+		}
+		END { exit (found ? 0 : 1) }
+	' "$_zt_pgv_file"
+}
+
+_zt_targets_include_youtube() {
+	_zt_tiy_file="${1:-}"
+	[ -n "$_zt_tiy_file" ] && [ -r "$_zt_tiy_file" ] || return 1
+	awk '
+		{
+			low = tolower($0)
+			if (index(low, "googlevideo.com") > 0 || index(low, "youtube.com") > 0) {
+				found = 1
+				exit
+			}
+		}
+		END { exit (found ? 0 : 1) }
+	' "$_zt_tiy_file"
+}
+
 _zt_build_targets() {
 	_zt_bt_mode="$1"
 	_zt_bt_custom_file="$2"
@@ -353,6 +510,22 @@ EOF
 			_zt_parse_default_targets > "$_zt_bt_out"
 			;;
 	esac
+
+	if [ "$_zt_bt_mode" != "custom" ] && [ -s "$_zt_bt_out" ]; then
+		if awk '
+			{
+				low = tolower($0)
+				if (index(low, "googlevideo.com") > 0) has_gv = 1
+				if (low ~ /https?:\/\/r+[0-9]*---sn-[a-z0-9-]+\.googlevideo\.com/) has_rr = 1
+			}
+			END { exit ((has_gv && !has_rr) ? 0 : 1) }
+		' "$_zt_bt_out"; then
+			_zt_ggc_host="$(_zt_discover_ggc_host 2>/dev/null || true)"
+			if [ -n "$_zt_ggc_host" ]; then
+				printf 'YouTubeVideoGGC|https://%s\n' "$_zt_ggc_host" >> "$_zt_bt_out"
+			fi
+		fi
+	fi
 }
 
 _zt_emit_candidate() {
@@ -441,6 +614,7 @@ _zt_build_candidates() {
 					general \
 					general_ALT \
 					general_ALT5 \
+					general_ALT9 \
 					general_ALT10 \
 					general_ALT11 \
 					general_ALT13 \
@@ -692,7 +866,7 @@ _zt_write_state_json() {
 			while IFS="$_zt_ws_sep" read -r \
 				_zt_r_id _zt_r_name _zt_r_mode _zt_r_ws _zt_r_base _zt_r_valid \
 				_zt_r_pass _zt_r_tot _zt_r_pct _zt_r_delta _zt_r_avg _zt_r_err \
-				_zt_r_jfile _zt_r_tfile
+				_zt_r_jfile _zt_r_tfile _zt_r_has_gv
 			do
 				[ -n "$_zt_r_jfile" ] && [ -r "$_zt_r_jfile" ] || continue
 				if [ "$_zt_ws_first" -eq 0 ]; then
@@ -714,16 +888,18 @@ _zt_sort_meta_tsv() {
 		return 0
 	fi
 	_zt_sm_sep="$(_zt_us)"
-	# Sort descending by (valid, passed, -avg_ms), keeping original order on ties.
+	# Sort descending by (valid, passed, has_googlevideo, -avg_ms), keeping original order on ties.
 	awk -F'\037' '{
 		valid = $6 + 0
 		passed = $7 + 0
 		avg = $11 + 0
+		has_gv = ($15 + 0 ? 1 : 0)
 		vkey = (valid ? 0 : 1)
 		pkey = 999999 - passed
+		gkey = (has_gv ? 0 : 1)
 		akey = avg
-		printf "%d\037%06d\037%09d\037%06d\037%s\n", vkey, pkey, akey, NR, $0
-	}' "$_zt_sm_in" | LC_ALL=C sort -t "$_zt_sm_sep" -k1,1n -k2,2n -k3,3n -k4,4n | cut -d "$_zt_sm_sep" -f5- > "$_zt_sm_out"
+		printf "%d\037%06d\037%d\037%09d\037%06d\037%s\n", vkey, pkey, gkey, akey, NR, $0
+	}' "$_zt_sm_in" | LC_ALL=C sort -t "$_zt_sm_sep" -k1,1n -k2,2n -k3,3n -k4,4n -k5,5n | cut -d "$_zt_sm_sep" -f6- > "$_zt_sm_out"
 }
 
 _zt_write_report_txt() {
@@ -755,7 +931,7 @@ _zt_write_report_txt() {
 			while IFS="$_zt_wr_sep" read -r \
 				_zt_r_id _zt_r_name _zt_r_mode _zt_r_ws _zt_r_base _zt_r_valid \
 				_zt_r_pass _zt_r_tot _zt_r_pct _zt_r_delta _zt_r_avg _zt_r_err \
-				_zt_r_jfile _zt_r_tfile
+				_zt_r_jfile _zt_r_tfile _zt_r_has_gv
 			do
 				_zt_r_label="$_zt_r_id"
 				[ "$_zt_r_base" = "1" ] && _zt_r_label="baseline"
@@ -776,7 +952,7 @@ _zt_write_report_txt() {
 			while IFS="$_zt_wr_sep" read -r \
 				_zt_r_id _zt_r_name _zt_r_mode _zt_r_ws _zt_r_base _zt_r_valid \
 				_zt_r_pass _zt_r_tot _zt_r_pct _zt_r_delta _zt_r_avg _zt_r_err \
-				_zt_r_jfile _zt_r_tfile
+				_zt_r_jfile _zt_r_tfile _zt_r_has_gv
 			do
 				printf '\n[%s' "$_zt_r_id"
 				[ -n "$_zt_r_ws" ] && printf ' | %s' "$_zt_r_ws"
@@ -857,6 +1033,8 @@ _zt_append_row() {
 	_zt_ar_avg="${10}"
 	_zt_ar_err="${11}"
 	_zt_ar_tfile="${12}"
+	_zt_ar_has_gv="${13:-0}"
+	[ "$_zt_ar_has_gv" = "1" ] || _zt_ar_has_gv="0"
 
 	_zt_ar_pct=0
 	if [ "$_zt_ar_total" -gt 0 ]; then
@@ -871,7 +1049,7 @@ _zt_append_row() {
 		"$_zt_ar_passed" "$_zt_ar_total" "$_zt_ar_pct" "$_zt_ar_delta" "$_zt_ar_avg" \
 		"$_zt_ar_err" "$_zt_ar_tfile" > "$_zt_ar_jfile"
 
-	printf '%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\n' \
+	printf '%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\n' \
 		"$(_zt_sanitize_tsv "$_zt_ar_id")" \
 		"$(_zt_sanitize_tsv "$_zt_ar_name")" \
 		"$(_zt_sanitize_tsv "$_zt_ar_mode")" \
@@ -879,7 +1057,7 @@ _zt_append_row() {
 		"$_zt_ar_is_base" "$_zt_ar_valid" \
 		"$_zt_ar_passed" "$_zt_ar_total" "$_zt_ar_pct" "$_zt_ar_delta" "$_zt_ar_avg" \
 		"$(_zt_sanitize_tsv "$_zt_ar_err")" \
-		"$_zt_ar_jfile" "$_zt_ar_tfile" >> "$_zt_meta_tsv"
+		"$_zt_ar_jfile" "$_zt_ar_tfile" "$_zt_ar_has_gv" >> "$_zt_meta_tsv"
 }
 
 _zt_restore_and_finalize() {
@@ -928,7 +1106,7 @@ _zt_restore_and_finalize() {
 		while IFS="$_zt_rf_sep" read -r \
 			_zt_b_id _zt_b_name _zt_b_mode _zt_b_ws _zt_b_base _zt_b_valid \
 			_zt_b_pass _zt_b_tot _zt_b_pct _zt_b_delta _zt_b_avg _zt_b_err \
-			_zt_b_jfile _zt_b_tfile
+			_zt_b_jfile _zt_b_tfile _zt_b_has_gv
 		do
 			if [ "$_zt_b_base" != "1" ] && [ "$_zt_b_valid" = "1" ]; then
 				_zt_best_id="$_zt_b_id"
@@ -1027,6 +1205,10 @@ _zt_worker() {
 	_zt_snapshot_taken=1
 
 	_zt_build_targets "$_zt_mode" "$_zt_custom_norm_file" "$_zt_targets_file"
+	_zt_prefer_gv=0
+	if _zt_targets_include_youtube "$_zt_targets_file"; then
+		_zt_prefer_gv=1
+	fi
 	_zt_total_targets="$(awk 'NF > 0 { c++ } END { print c + 0 }' "$_zt_targets_file")"
 	z2_is_uint "$_zt_total_targets" || _zt_total_targets=0
 
@@ -1076,7 +1258,7 @@ _zt_worker() {
 		"baseline" "Baseline (No bypass)" "baseline" "" \
 		"1" "1" \
 		"$_zt_baseline_score" "$_zt_total_targets" "0" "$_zt_base_avg" \
-		"" "$_zt_base_tfile"
+		"" "$_zt_base_tfile" "0"
 
 	_zt_step=1
 	_zt_write_state_json \
@@ -1132,7 +1314,7 @@ _zt_worker() {
 				"$_zt_c_id" "$_zt_c_name" "$_zt_c_mode" "$_zt_c_ws" \
 				"0" "0" \
 				"0" "$_zt_total_targets" "$((0 - _zt_baseline_score))" "0" \
-				"validation_failed" ""
+				"validation_failed" "" "0"
 			_zt_write_state_json \
 				"running" "true" "0" \
 				"$_zt_step" "$_zt_total_steps" \
@@ -1160,11 +1342,16 @@ _zt_worker() {
 		fi
 		_zt_c_delta=$((_ZT_RP_PASSED - _zt_baseline_score))
 
+		_zt_c_has_gv=0
+		if [ "$_zt_prefer_gv" -eq 1 ] && [ "$_zt_c_mode" = "preset" ] && _zt_preset_has_googlevideo "$_zt_c_id"; then
+			_zt_c_has_gv=1
+		fi
+
 		_zt_append_row \
 			"$_zt_c_id" "$_zt_c_name" "$_zt_c_mode" "$_zt_c_ws" \
 			"0" "1" \
 			"$_ZT_RP_PASSED" "$_zt_total_targets" "$_zt_c_delta" "$_zt_c_avg" \
-			"" "$_zt_cand_tfile"
+			"" "$_zt_cand_tfile" "$_zt_c_has_gv"
 
 		_zt_write_state_json \
 			"running" "true" "0" \

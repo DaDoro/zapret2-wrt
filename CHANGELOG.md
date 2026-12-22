@@ -3,6 +3,13 @@
 Все заметные изменения в проекте `zapret2-wrt` документируются в этом файле.
 Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), нумерация версий следует [Semantic Versioning](https://semver.org/lang/ru/).
 
+## [1.0.9-r2] - 2026-12-22
+
+### Исправлено
+
+- **Тестер стратегий (YouTube / GGC):** добавлено динамическое определение реального локального кэш-сервера GGC (`rr*---sn-*.googlevideo.com`) через `https://redirector.googlevideo.com/report_mapping?di=no` с кодированием кластера, DNS-проверкой `rr1..rr4` и fallback на публичные Google edge GGC-ноды (без дублирования, если `rr*---sn-*.googlevideo.com` уже задан в `targets.txt`, и без добавления в `custom`-режиме); в режим `youtube` добавлен пресет `general_ALT9`; при равенстве баллов на YouTube-целях приоритет отдаётся пресетам с отдельным профилем `[profile:Googlevideo]` (на non-YouTube `custom`-целях приоритет остаётся по `avg_ms`).
+- **Autohostlist (`Permission denied` на JFFS2 / OpenWrt):** в `args.conf` добавлена явная передача `--uid=1:1` (`daemon:daemon`, если не переопределено `--uid=`/`--user=` в `custom.profile`), чтобы `nfqws2` не сбрасывал права на `UID=2147483647` (усекаемый 16-битным JFFS2 до `65535`); сохранение владельца `1:1` и прав `0644` на `/etc/zapret2-wrt/lists/autohostlist.txt` обеспечивается в `lists.sh` и LuCI RPCD; в `zapret2-ctl validate` поддержана non-root валидация, а при экспорте пресета в `custom_profile_get` флаги `--uid=`/`--user=` отфильтровываются.
+
 ## [1.0.0] - 2026-12-20
 
 Первый публичный релиз пакета `zapret2-wrt` (`1.0.0-r1`) и веб-интерфейса `luci-app-zapret2-wrt` для OpenWrt 23.05 / 24.10 (`.ipk` / `opkg`) и OpenWrt 25.12+ (`.apk` / `apk`) с `fw4` (`nftables`).

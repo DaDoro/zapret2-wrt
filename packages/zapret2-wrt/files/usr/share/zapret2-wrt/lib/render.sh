@@ -20,6 +20,7 @@ _z2_render_preset_awk() {
 	Z2_R_QNUM="${16}" \
 	Z2_R_FWMARK="${17}" \
 	Z2_R_DEBUG_LOG="${18}" \
+	Z2_R_UID="${19}" \
 	Z2_R_META_OUT="$_rp_out_meta" \
 	awk '
 	function ltrim(s) { sub(/^[ \t]+/, "", s); return s }
@@ -93,6 +94,7 @@ _z2_render_preset_awk() {
 		qnum = ENVIRON["Z2_R_QNUM"]
 		fwmark = ENVIRON["Z2_R_FWMARK"]
 		debug_log = ENVIRON["Z2_R_DEBUG_LOG"]
+		uid_opt = ENVIRON["Z2_R_UID"]
 		meta_out = ENVIRON["Z2_R_META_OUT"]
 
 		ipset_prefix = "#ipset_loaded:"
@@ -207,7 +209,15 @@ _z2_render_preset_awk() {
 
 		use_ws = (youtube_ws != "disabled" && supports_ws == 1)
 
-		# Global args: qnum, fwmark, optional debug=syslog
+		# Global args: qnum, fwmark, uid, optional debug=syslog
+		has_uid = 0
+		for (i = 1; i <= g_cnt; i++) {
+			if (substr(g_lines[i], 1, 6) == "--uid=" || substr(g_lines[i], 1, 7) == "--user=") {
+				has_uid = 1
+				break
+			}
+		}
+
 		out_g_cnt = 0
 		if (qnum != "") {
 			out_g_cnt++
@@ -217,6 +227,11 @@ _z2_render_preset_awk() {
 		if (fwmark != "") {
 			out_g_cnt++
 			out_g[out_g_cnt] = "--fwmark=" fwmark
+			global_seen[out_g[out_g_cnt]] = 1
+		}
+		if (uid_opt != "" && !has_uid) {
+			out_g_cnt++
+			out_g[out_g_cnt] = "--uid=" uid_opt
 			global_seen[out_g[out_g_cnt]] = 1
 		}
 		if (debug_log == "1") {
@@ -455,6 +470,7 @@ _z2_render_expert_awk() {
 	Z2_R_QNUM="${12}" \
 	Z2_R_FWMARK="${13}" \
 	Z2_R_DEBUG_LOG="${14}" \
+	Z2_R_UID="${15}" \
 	Z2_R_META_OUT="$_re_out_meta" \
 	awk '
 	function ltrim(s) { sub(/^[ \t]+/, "", s); return s }
@@ -513,11 +529,13 @@ _z2_render_expert_awk() {
 		qnum = ENVIRON["Z2_R_QNUM"]
 		fwmark = ENVIRON["Z2_R_FWMARK"]
 		debug_log = ENVIRON["Z2_R_DEBUG_LOG"]
+		uid_opt = ENVIRON["Z2_R_UID"]
 		meta_out = ENVIRON["Z2_R_META_OUT"]
 
 		lcnt = 0
 		has_qnum = 0
 		has_fwmark = 0
+		has_uid = 0
 		has_debug = 0
 		eff_tcp = ""
 		eff_udp = ""
@@ -536,6 +554,7 @@ _z2_render_expert_awk() {
 		lines[++lcnt] = ln
 		if (substr(ln, 1, 7) == "--qnum=") has_qnum = 1
 		if (substr(ln, 1, 9) == "--fwmark=") has_fwmark = 1
+		if (substr(ln, 1, 6) == "--uid=" || substr(ln, 1, 7) == "--user=") has_uid = 1
 		if (substr(ln, 1, 8) == "--debug=") has_debug = 1
 		if (substr(ln, 1, 13) == "--filter-tcp=") add_ports("tcp", substr(ln, 14))
 		if (substr(ln, 1, 13) == "--filter-udp=") add_ports("udp", substr(ln, 14))
@@ -545,6 +564,7 @@ _z2_render_expert_awk() {
 	END {
 		if (qnum != "" && !has_qnum) print "--qnum=" qnum
 		if (fwmark != "" && !has_fwmark) print "--fwmark=" fwmark
+		if (uid_opt != "" && !has_uid) print "--uid=" uid_opt
 		if (debug_log == "1" && !has_debug) print "--debug=syslog"
 		for (i = 1; i <= lcnt; i++) {
 			print lines[i]
@@ -630,7 +650,7 @@ z2_render() {
 				"$game_filter" "$game_ports_tcp" "$game_ports_udp" \
 				"$ipset_mode" "$youtube_ws" "$autohostlist" \
 				"$extra_ports_tcp" "$extra_ports_udp" \
-				"$Z2_QNUM" "$Z2_FWMARK" "$debug_log"
+				"$Z2_QNUM" "$Z2_FWMARK" "$debug_log" "$Z2_UID"
 			then
 				rm -f "$_zr_tmp_args" "$_zr_tmp_ports" "$_zr_tmp_meta"
 				return 1
@@ -647,7 +667,7 @@ z2_render() {
 				"$lua_dir" "$lists_dir" "$fakes_dir" "$autohostlist_file" \
 				"$game_ports_tcp" "$game_ports_udp" \
 				"$extra_ports_tcp" "$extra_ports_udp" \
-				"$Z2_QNUM" "$Z2_FWMARK" "$debug_log"
+				"$Z2_QNUM" "$Z2_FWMARK" "$debug_log" "$Z2_UID"
 			then
 				rm -f "$_zr_tmp_args" "$_zr_tmp_ports" "$_zr_tmp_meta"
 				return 1
@@ -728,11 +748,18 @@ z2_validate() {
 	err_tmp="${args_conf}.err.$$"
 
 	# Check 1: CLI --dry-run (@file MUST be the only CLI argument)
+	# nfqws2 still attempts droproot()/setgroups() in --dry-run when --uid/--user is present,
+	# so strip those flags only when validating as non-root.
+	strip_uid=0
+	if [ "$(id -u 2>/dev/null || echo 1)" -ne 0 ]; then
+		strip_uid=1
+	fi
 	{
 		printf '%s\n' '--dry-run'
-		awk '{
+		Z2_V_STRIP_UID="$strip_uid" awk '{
 			sub(/\r$/, "")
 			if ($0 == "--dry-run" || $0 == "--interpreter") next
+			if (ENVIRON["Z2_V_STRIP_UID"] == "1" && (substr($0, 1, 6) == "--uid=" || substr($0, 1, 7) == "--user=")) next
 			print
 		}' "$args_conf"
 	} > "$dry_conf" || {

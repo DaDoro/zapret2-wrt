@@ -383,7 +383,7 @@ def test_render_sh_parity_with_python(
     sh_args_lines = [
         ln
         for ln in sh_args_raw.splitlines()
-        if ln not in ("--qnum=200", "--fwmark=0x40000000")
+        if ln not in ("--qnum=200", "--fwmark=0x40000000", "--uid=1:1")
     ]
     py_args_lines = py_rendered["args_conf"].splitlines()
     assert sh_args_lines == py_args_lines, (
@@ -759,3 +759,144 @@ def test_status_sh_json_schema() -> None:
         assert payload["strategy"]["id"] == "general_ALT13"
         assert payload["nfqueue"]["qnum"] == 200
         assert payload["last_event"]["type"] == "strategy_changed"
+
+
+def test_uid_injection_and_autohostlist_ownership() -> None:
+    """render.sh injects --uid=1:1 unless overridden; validate works as non-root with autohostlist; lists.sh keeps 1:1 644."""
+    if not TARBALL_PATH.is_file():
+        pytest.skip(f"Upstream tarball missing: {TARBALL_PATH}")
+    if not BUNDLE_DIR.is_dir():
+        pytest.skip(f"Converted bundle missing: {BUNDLE_DIR}")
+    if not _docker_image_present(DOCKER_TEST_IMAGE):
+        pytest.skip(f"Docker image {DOCKER_TEST_IMAGE} not available")
+
+    with tempfile.TemporaryDirectory(prefix="z2_uid_autohost_") as tmp_str:
+        tmp_dir = Path(tmp_str)
+        _extract_x86_64_nfqws2_and_lua(tmp_dir)
+        _write_lf(tmp_dir / "uci_preset", _make_uci_config(mode="preset", preset="general_ALT13", autohostlist=1))
+        _write_lf(tmp_dir / "uci_expert", _make_uci_config(mode="expert", autohostlist=1))
+        _write_lf(tmp_dir / "custom_default.profile", "--filter-tcp=443\n--lua-desync=multisplit:pos=1\n")
+        _write_lf(tmp_dir / "custom_user.profile", "--user=nobody\n--filter-tcp=443\n--lua-desync=multisplit:pos=1\n")
+        _write_lf(tmp_dir / "custom_uid.profile", "--uid=65534:65534\n--filter-tcp=443\n--lua-desync=multisplit:pos=1\n")
+
+        # Part 1: Run as root (0:0) to verify render injection and chown/chmod 1:1 644 across prepare/add/remove/clean.
+        root_script = "\n".join(
+            [
+                "set -eu",
+                'WORK=$(mktemp -d /tmp/z2uid.XXXXXX)',
+                'trap \'rm -rf "$WORK"\' EXIT',
+                'mkdir -p "$WORK/share/lib" "$WORK/share/presets" "$WORK/share/fakes" "$WORK/share/lists" "$WORK/share/lua" "$WORK/etc/lists" "$WORK/run"',
+                'cp -f /ro/pkg/usr/share/zapret2-wrt/lib/*.sh "$WORK/share/lib/"',
+                'cp -f /ro/bundle/presets/*.preset "$WORK/share/presets/"',
+                'cp -f /ro/bundle/lists/*.txt "$WORK/share/lists/"',
+                'export Z2_SHARE_DIR="$WORK/share"',
+                'export Z2_ETC_DIR="$WORK/etc"',
+                'export Z2_RUN_DIR="$WORK/run"',
+                '. "$WORK/share/lib/common.sh"',
+                '. "$WORK/share/lib/render.sh"',
+                '. "$WORK/share/lib/lists.sh"',
+                # Preset mode injects --uid=1:1
+                'Z2_UCI_FILE=/ro/tmp/uci_preset z2_render "$WORK/run/p.conf" "$WORK/run/p.env"',
+                'echo "@@PRESET_UID@@"',
+                'grep "^--uid=" "$WORK/run/p.conf"',
+                # Expert mode without --uid/--user injects --uid=1:1
+                'cp -f /ro/tmp/custom_default.profile "$WORK/etc/custom.profile"',
+                'Z2_UCI_FILE=/ro/tmp/uci_expert z2_render "$WORK/run/e1.conf" "$WORK/run/e1.env"',
+                'echo "@@EXPERT_DEF_UID@@"',
+                'grep "^--uid=" "$WORK/run/e1.conf"',
+                # Expert mode with --user=nobody does NOT inject --uid=
+                'cp -f /ro/tmp/custom_user.profile "$WORK/etc/custom.profile"',
+                'Z2_UCI_FILE=/ro/tmp/uci_expert z2_render "$WORK/run/e2.conf" "$WORK/run/e2.env"',
+                'echo "@@EXPERT_USER_FLAG@@"',
+                'grep -E "^--(uid|user)=" "$WORK/run/e2.conf"',
+                # Expert mode with --uid=65534:65534 does NOT inject duplicate --uid=
+                'cp -f /ro/tmp/custom_uid.profile "$WORK/etc/custom.profile"',
+                'Z2_UCI_FILE=/ro/tmp/uci_expert z2_render "$WORK/run/e3.conf" "$WORK/run/e3.env"',
+                'echo "@@EXPERT_UID_FLAG@@"',
+                'grep -E "^--(uid|user)=" "$WORK/run/e3.conf"',
+                # Ownership preserved as 1:1 644 across prepare/add/clean/remove
+                'Z2_UCI_FILE=/ro/tmp/uci_preset z2_prepare_lists "$WORK/run/lists"',
+                'echo "@@STAT_PREPARE@@"',
+                'stat -c "%u:%g %a" "$WORK/etc/lists/autohostlist.txt"',
+                'z2_list_add autohostlist example.com blocked.example >/dev/null',
+                'echo "@@STAT_ADD@@"',
+                'stat -c "%u:%g %a" "$WORK/etc/lists/autohostlist.txt"',
+                'z2_list_clean "$WORK/etc/lists/autohostlist.txt"',
+                'echo "@@STAT_CLEAN@@"',
+                'stat -c "%u:%g %a" "$WORK/etc/lists/autohostlist.txt"',
+                'z2_list_remove autohostlist blocked.example >/dev/null',
+                'echo "@@STAT_REMOVE@@"',
+                'stat -c "%u:%g %a" "$WORK/etc/lists/autohostlist.txt"',
+            ]
+        )
+        root_proc = _run_sh_script(
+            root_script,
+            user="0:0",
+            mounts={
+                PKG_FILES_DIR: ("/ro/pkg", "ro"),
+                BUNDLE_DIR: ("/ro/bundle", "ro"),
+                tmp_dir: ("/ro/tmp", "ro"),
+            },
+        )
+        assert root_proc.returncode == 0, f"root uid test failed:\nSTDOUT:\n{root_proc.stdout}\nSTDERR:\n{root_proc.stderr}"
+
+        sections: dict[str, list[str]] = {}
+        cur: str | None = None
+        for ln in root_proc.stdout.splitlines():
+            if ln.startswith("@@") and ln.endswith("@@"):
+                cur = ln[2:-2]
+                sections[cur] = []
+            elif cur is not None:
+                sections[cur].append(ln)
+
+        assert sections["PRESET_UID"] == ["--uid=1:1"]
+        assert sections["EXPERT_DEF_UID"] == ["--uid=1:1"]
+        assert sections["EXPERT_USER_FLAG"] == ["--user=nobody"]
+        assert sections["EXPERT_UID_FLAG"] == ["--uid=65534:65534"]
+        assert sections["STAT_PREPARE"] == ["1:1 644"]
+        assert sections["STAT_ADD"] == ["1:1 644"]
+        assert sections["STAT_CLEAN"] == ["1:1 644"]
+        assert sections["STAT_REMOVE"] == ["1:1 644"]
+
+        # Part 2: Run real nfqws2 validate as non-root 65534:65534 with autohostlist=1.
+        nonroot_script = "\n".join(
+            [
+                "set -eu",
+                'WORK=$(mktemp -d /tmp/z2val_ah.XXXXXX)',
+                'trap \'rm -rf "$WORK"\' EXIT',
+                'mkdir -p "$WORK/bin" "$WORK/share/lib" "$WORK/share/presets" "$WORK/share/fakes" "$WORK/share/lists" "$WORK/share/lua" "$WORK/etc/lists" "$WORK/run"',
+                'cp -f /ro/tmp/nfqws2 "$WORK/bin/nfqws2"',
+                'chmod 0755 "$WORK/bin/nfqws2"',
+                'cp -f /ro/pkg/usr/bin/zapret2-ctl "$WORK/bin/zapret2-ctl"',
+                'chmod 0755 "$WORK/bin/zapret2-ctl"',
+                'cp -f /ro/pkg/usr/share/zapret2-wrt/lib/*.sh "$WORK/share/lib/"',
+                'cp -f /ro/pkg/usr/share/zapret2-wrt/lua/blobs-loader.lua "$WORK/share/lua/"',
+                'cp -f /ro/tmp/lua/*.lua "$WORK/share/lua/"',
+                'cp -f /ro/bundle/lua/*.lua "$WORK/share/lua/" 2>/dev/null || true',
+                'cp -f /ro/bundle/presets/*.preset "$WORK/share/presets/"',
+                'cp -f /ro/bundle/manifest.json "$WORK/share/presets/manifest.json"',
+                'cp -f /ro/bundle/fakes/*.bin "$WORK/share/fakes/"',
+                'cp -f /ro/bundle/lists/*.txt "$WORK/share/lists/"',
+                'export Z2_SHARE_DIR="$WORK/share"',
+                'export Z2_ETC_DIR="$WORK/etc"',
+                'export Z2_RUN_DIR="$WORK/run"',
+                'export Z2_NFQWS2="$WORK/bin/nfqws2"',
+                'export Z2_UCI_FILE=/ro/tmp/uci_preset',
+                'sh "$WORK/bin/zapret2-ctl" render',
+                'grep -q "^--uid=1:1$" "$WORK/run/args.conf"',
+                'grep -q "^--hostlist-auto=" "$WORK/run/args.conf"',
+                'sh "$WORK/bin/zapret2-ctl" validate',
+                'echo OK',
+            ]
+        )
+        nonroot_proc = _run_sh_script(
+            nonroot_script,
+            user="65534:65534",
+            mounts={
+                PKG_FILES_DIR: ("/ro/pkg", "ro"),
+                BUNDLE_DIR: ("/ro/bundle", "ro"),
+                tmp_dir: ("/ro/tmp", "ro"),
+            },
+        )
+        assert nonroot_proc.returncode == 0, f"non-root validate with autohostlist failed:\nSTDOUT:\n{nonroot_proc.stdout}\nSTDERR:\n{nonroot_proc.stderr}"
+        assert nonroot_proc.stdout.strip().endswith("OK")

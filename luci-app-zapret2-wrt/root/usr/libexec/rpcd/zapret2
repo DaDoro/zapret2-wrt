@@ -759,6 +759,24 @@ _zr_method_list_update() {
 			return 0
 		fi
 
+		if [ "$_zr_lu_name" = "autohostlist" ] && [ "$(id -u 2>/dev/null || echo 1)" -eq 0 ]; then
+			_zr_ao_spec="${Z2_UID:-1:1}"
+			_zr_ao_uid="${_zr_ao_spec%%:*}"
+			_zr_ao_gid=""
+			case "$_zr_ao_spec" in
+				*:*)
+					_zr_ao_gid="${_zr_ao_spec#*:}"
+					_zr_ao_gid="${_zr_ao_gid%%,*}"
+					;;
+			esac
+			if [ -n "$_zr_ao_gid" ]; then
+				chown "${_zr_ao_uid}:${_zr_ao_gid}" "$_zr_lu_dest" 2>/dev/null || true
+			else
+				chown "$_zr_ao_uid" "$_zr_lu_dest" 2>/dev/null || true
+			fi
+			chmod 0644 "$_zr_lu_dest" 2>/dev/null || true
+		fi
+
 		_zr_lu_lines="$(wc -l < "$_zr_lu_dest" 2>/dev/null | awk '{ print $1 + 0 }')"
 		_zr_is_uint "$_zr_lu_lines" || _zr_lu_lines=0
 		printf '{"ok":true,"name":"%s","action":"replace","lines":%d}\n' \
@@ -1128,6 +1146,7 @@ _zr_method_custom_profile_get() {
 		sub(/\r$/, "", ln)
 		if (substr(ln, 1, 7) == "--qnum=") next
 		if (substr(ln, 1, 9) == "--fwmark=") next
+		if (substr(ln, 1, 6) == "--uid=" || substr(ln, 1, 7) == "--user=") next
 		if (substr(ln, 1, 8) == "--debug=") next
 		if (ln == "--debug" || ln == "--dry-run" || ln == "--interpreter") next
 		if (lists_dir != "") {

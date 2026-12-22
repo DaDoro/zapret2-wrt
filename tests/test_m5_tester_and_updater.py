@@ -872,3 +872,267 @@ def test_rpcd_m5_methods() -> None:
 
         assert json.loads(sec["UPD_PRESETS_URL"]) == {"ok": True, "stub": "update_presets"}
         assert sec["UPD_PRESETS_URL_LOG"].strip() == "ARGS=update presets --url https://mock.local/releases --json"
+
+
+def _make_preset_with_googlevideo(preset_id: str, name: str) -> str:
+    return (
+        f"# id: {preset_id}\n"
+        f"# name: {name}\n"
+        "# ports_tcp: 80,443\n"
+        "# ports_udp: 443\n"
+        "# tags: tcp_ts\n"
+        "# supports_youtube_ws: true\n"
+        "\n"
+        "[global]\n"
+        "--comment=gv-preset\n"
+        "\n"
+        "[profile:Googlevideo]\n"
+        "--name=Googlevideo\n"
+        "--filter-tcp=443\n"
+        "--hostlist-domains=googlevideo.com\n"
+        "--lua-desync=multisplit:pos=1\n"
+        "\n"
+        "[profile:Youtube]\n"
+        "--name=Youtube\n"
+        "--filter-tcp=443\n"
+        "--lua-desync=multisplit:pos=1\n"
+    )
+
+
+def test_strategy_tester_ggc_discovery_and_targets() -> None:
+    """GGC cluster parsing/cipher, dynamic discovery, fallback, dedup, and custom-mode exclusion."""
+    with tempfile.TemporaryDirectory(prefix="z2_m5_ggc_") as tmp_str:
+        tmp_dir = Path(tmp_str)
+        _write_lf(
+            tmp_dir / "targets_no_rr.txt",
+            (
+                'YouTubeWeb = "https://www.youtube.com"\n'
+                'YouTubeVideoRedirect = "https://redirector.googlevideo.com"\n'
+            ),
+        )
+        _write_lf(
+            tmp_dir / "targets_with_rr.txt",
+            (
+                'YouTubeWeb = "https://www.youtube.com"\n'
+                'YouTubeVideoRedirect = "https://redirector.googlevideo.com"\n'
+                'YouTubeVideoGGC = "https://rr3---sn-custom01.googlevideo.com"\n'
+            ),
+        )
+        _write_lf(
+            tmp_dir / "custom_targets.txt",
+            "redirector.googlevideo.com|https://redirector.googlevideo.com\n",
+        )
+        _write_lf(
+            tmp_dir / "fetch_ok",
+            "#!/bin/sh\necho '109.174.126.97 => comstar-ikt1 (109.174.126.0/24) [u]'\n",
+        )
+        _write_lf(
+            tmp_dir / "fetch_fail",
+            "#!/bin/sh\nexit 1\n",
+        )
+        _write_lf(
+            tmp_dir / "dns_ok",
+            "#!/bin/sh\n"
+            'case "${1:-}" in\n'
+            "  rr1---sn-jvhnu5g-p3ue.googlevideo.com) exit 0 ;;\n"
+            "  rr1---sn-4g5e6nsz.googlevideo.com) exit 0 ;;\n"
+            "  *) exit 1 ;;\n"
+            "esac\n",
+        )
+
+        mounts = {
+            LIB_DIR: ("/ro/lib", "ro"),
+            CTL_PATH: ("/ro/ctl", "ro"),
+            RPCD_PATH: ("/ro/rpcd", "ro"),
+            tmp_dir: ("/ro/tmp", "ro"),
+        }
+        script = "\n".join(
+            [
+                "set -eu",
+                *_sandbox_bootstrap_lines("/tmp/z2_m5_ggc"),
+                'cp /ro/tmp/fetch_ok "$WORK/mockbin/fetch_ok"',
+                'cp /ro/tmp/fetch_fail "$WORK/mockbin/fetch_fail"',
+                'cp /ro/tmp/dns_ok "$WORK/mockbin/dns_ok"',
+                'chmod +x "$WORK/mockbin/fetch_ok" "$WORK/mockbin/fetch_fail" "$WORK/mockbin/dns_ok"',
+                '. "$Z2_SHARE_DIR/lib/common.sh"',
+                '. "$Z2_SHARE_DIR/lib/tester.sh"',
+                'echo "@@CIPHER@@"',
+                '_zt_ggc_encode_cluster "comstar-ikt1"',
+                '_zt_ggc_encode_cluster "ertelecom-ufa1"',
+                '_zt_ggc_encode_cluster "rostelecom-kzn1"',
+                'echo "@@PARSE@@"',
+                'printf "109.174.126.97 => comstar-ikt1 (109.174.126.0/24) [u]\\n" | _zt_parse_ggc_cluster',
+                # Dynamic discovery in default (quick) mode
+                'export Z2_TEST_GGC_DISCOVER=1',
+                'export Z2_TEST_GGC_FETCH_CMD="$WORK/mockbin/fetch_ok"',
+                'export Z2_TEST_DNS_CMD="$WORK/mockbin/dns_ok"',
+                'cp /ro/tmp/targets_no_rr.txt "$Z2_ETC_DIR/targets.txt"',
+                'echo "@@TARGETS_DEFAULT@@"',
+                '_zt_build_targets quick "" "$WORK/out_default.txt"',
+                'cat "$WORK/out_default.txt"',
+                # Dynamic discovery in youtube mode
+                'echo "@@TARGETS_YOUTUBE@@"',
+                '_zt_build_targets youtube "" "$WORK/out_yt.txt"',
+                'cat "$WORK/out_yt.txt"',
+                # Fallback when report_mapping fails (rr1---sn-4g5ednsz fails DNS, rr1---sn-4g5e6nsz passes)
+                'export Z2_TEST_GGC_FETCH_CMD="$WORK/mockbin/fetch_fail"',
+                'echo "@@TARGETS_FALLBACK@@"',
+                '_zt_build_targets quick "" "$WORK/out_fb.txt"',
+                'cat "$WORK/out_fb.txt"',
+                # No duplicate when targets.txt already has an rr*---sn-*.googlevideo.com entry
+                'export Z2_TEST_GGC_FETCH_CMD="$WORK/mockbin/fetch_ok"',
+                'cp /ro/tmp/targets_with_rr.txt "$Z2_ETC_DIR/targets.txt"',
+                'echo "@@TARGETS_DEDUP@@"',
+                '_zt_build_targets quick "" "$WORK/out_dedup.txt"',
+                'cat "$WORK/out_dedup.txt"',
+                # No GGC appended in custom mode
+                'echo "@@TARGETS_CUSTOM@@"',
+                '_zt_build_targets custom /ro/tmp/custom_targets.txt "$WORK/out_custom.txt"',
+                'cat "$WORK/out_custom.txt"',
+                # Ensure general_ALT9 is included in youtube mode candidates
+                'printf "%s\\n" "# id: general_ALT9" "# name: general (ALT9)" "[profile:Googlevideo]" > "$Z2_ETC_DIR/presets/general_ALT9.preset"',
+                'echo "@@YT_CANDS@@"',
+                '_zt_build_candidates youtube quick preset general_ALT9 disabled "$WORK/cands_yt.txt"',
+                'cat "$WORK/cands_yt.txt"',
+            ]
+        )
+        proc = _run_sh_script(script, mounts=mounts)
+        assert proc.returncode == 0, f"GGC discovery test failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+
+        sec = _extract_sections(proc.stdout)
+        assert sec["CIPHER"].splitlines() == [
+            "jvhnu5g-p3ue",
+            "xguxaxjvh-045e",
+            "gvnuxaxjvh-31oe",
+        ]
+        assert sec["PARSE"].strip() == "comstar-ikt1"
+        assert "YouTubeVideoGGC|https://rr1---sn-jvhnu5g-p3ue.googlevideo.com" in sec["TARGETS_DEFAULT"].splitlines()
+        assert "YouTubeVideoGGC|https://rr1---sn-jvhnu5g-p3ue.googlevideo.com" in sec["TARGETS_YOUTUBE"].splitlines()
+        assert "YouTubeVideoGGC|https://rr1---sn-4g5e6nsz.googlevideo.com" in sec["TARGETS_FALLBACK"].splitlines()
+
+        dedup_lines = sec["TARGETS_DEDUP"].splitlines()
+        assert "YouTubeVideoGGC|https://rr3---sn-custom01.googlevideo.com" in dedup_lines
+        assert sum(1 for ln in dedup_lines if "YouTubeVideoGGC|" in ln) == 1
+
+        assert sec["TARGETS_CUSTOM"].splitlines() == [
+            "redirector.googlevideo.com|https://redirector.googlevideo.com"
+        ]
+        assert any("|general_ALT9|ws-disorder2|" in ln for ln in sec["YT_CANDS"].splitlines())
+
+
+def test_strategy_tester_googlevideo_tiebreak() -> None:
+    """Equal-score tie prefers [profile:Googlevideo] on YouTube targets, avg_ms on non-YouTube custom, and higher score always wins."""
+    with tempfile.TemporaryDirectory(prefix="z2_m5_tie_") as tmp_str:
+        tmp_dir = Path(tmp_str)
+        _write_lf(
+            tmp_dir / "uci",
+            _make_uci_config(mode="preset", preset="general_FAKE_TLS_AUTO_ALT4", youtube_ws="disabled"),
+        )
+        _write_lf(
+            tmp_dir / "general_ALT13.preset",
+            _make_preset_with_googlevideo("general_ALT13", "general (ALT13)"),
+        )
+        _write_lf(
+            tmp_dir / "general_FAKE_TLS_AUTO_ALT4.preset",
+            _make_preset("general_FAKE_TLS_AUTO_ALT4", "general (FAKE TLS AUTO ALT4)"),
+        )
+        _write_lf(
+            tmp_dir / "targets_yt.txt",
+            (
+                'YouTubeWeb = "https://www.youtube.com"\n'
+                'YouTubeVideoRedirect = "https://redirector.googlevideo.com"\n'
+                'YouTubeVideoGGC = "https://rr1---sn-jvhnu5g-p3ue.googlevideo.com"\n'
+            ),
+        )
+        _write_lf(
+            tmp_dir / "targets_non_yt.txt",
+            "https://example.org\nhttps://example.net\n",
+        )
+        # Tie probe: both pass all targets; ALT4 is slightly faster (740ms vs 743ms).
+        _write_lf(
+            tmp_dir / "probe_tie",
+            "#!/bin/sh\n"
+            'cand="${3:-}"\n'
+            'case "$cand" in\n'
+            '  baseline) echo "fail 0 900 timeout" ;;\n'
+            '  general_FAKE_TLS_AUTO_ALT4) echo "ok 200 740 ok" ;;\n'
+            '  general_ALT13) echo "ok 200 743 ok" ;;\n'
+            '  *) echo "fail 0 900 timeout" ;;\n'
+            "esac\n",
+        )
+        # Score probe: ALT4 passes 3/3, ALT13 passes 2/3 -> ALT4 must win despite no Googlevideo profile.
+        _write_lf(
+            tmp_dir / "probe_score",
+            "#!/bin/sh\n"
+            'url="${1:-}"\n'
+            'cand="${3:-}"\n'
+            'case "$cand:$url" in\n'
+            '  baseline:*) echo "fail 0 900 timeout" ;;\n'
+            '  general_FAKE_TLS_AUTO_ALT4:*) echo "ok 200 740 ok" ;;\n'
+            '  general_ALT13:*rr1---sn-*) echo "fail 0 900 timeout" ;;\n'
+            '  general_ALT13:*) echo "ok 200 500 ok" ;;\n'
+            '  *) echo "fail 0 900 timeout" ;;\n'
+            "esac\n",
+        )
+        _write_lf(tmp_dir / "init_script", "#!/bin/sh\nexit 0\n")
+        _write_lf(tmp_dir / "nfqws2", "#!/bin/sh\nexit 0\n")
+
+        mounts = {
+            LIB_DIR: ("/ro/lib", "ro"),
+            CTL_PATH: ("/ro/ctl", "ro"),
+            RPCD_PATH: ("/ro/rpcd", "ro"),
+            tmp_dir: ("/ro/tmp", "ro"),
+        }
+        script = "\n".join(
+            [
+                "set -eu",
+                *_sandbox_bootstrap_lines("/tmp/z2_m5_tie"),
+                'cp /ro/tmp/uci "$Z2_UCI_FILE"',
+                'cp /ro/tmp/general_ALT13.preset "$Z2_ETC_DIR/presets/general_ALT13.preset"',
+                'cp /ro/tmp/general_FAKE_TLS_AUTO_ALT4.preset "$Z2_ETC_DIR/presets/general_FAKE_TLS_AUTO_ALT4.preset"',
+                'cp /ro/tmp/targets_yt.txt "$Z2_ETC_DIR/targets.txt"',
+                'cp /ro/tmp/probe_tie "$WORK/mockbin/probe_tie"',
+                'cp /ro/tmp/probe_score "$WORK/mockbin/probe_score"',
+                'cp /ro/tmp/init_script "$Z2_INIT_SCRIPT"',
+                'cp /ro/tmp/nfqws2 "$Z2_NFQWS2"',
+                'chmod +x "$WORK/mockbin/probe_tie" "$WORK/mockbin/probe_score" "$Z2_INIT_SCRIPT" "$Z2_NFQWS2"',
+                # Case 1: Tie on YouTube targets -> ALT13 (has [profile:Googlevideo]) beats faster ALT4
+                'echo "@@YT_TIE@@"',
+                'Z2_TEST_PROBE_CMD="$WORK/mockbin/probe_tie" sh "$Z2_CTL" test start --mode quick --timeout 3 --json',
+                # Case 2: Tie on non-YouTube custom targets -> faster ALT4 wins
+                'echo "@@NON_YT_TIE@@"',
+                'Z2_TEST_PROBE_CMD="$WORK/mockbin/probe_tie" sh "$Z2_CTL" test start --mode custom --scope quick --targets-file /ro/tmp/targets_non_yt.txt --timeout 3 --json',
+                # Case 3: Higher score on YouTube targets -> ALT4 (3/3) beats ALT13 (2/3)
+                'echo "@@YT_SCORE@@"',
+                'Z2_TEST_PROBE_CMD="$WORK/mockbin/probe_score" sh "$Z2_CTL" test start --mode quick --timeout 3 --json',
+            ]
+        )
+        proc = _run_sh_script(script, mounts=mounts)
+        assert proc.returncode == 0, f"tie-break test failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+
+        sec = _extract_sections(proc.stdout)
+
+        yt_tie = json.loads(sec["YT_TIE"])
+        assert yt_tie["best_strategy"] == "general_ALT13"
+        assert [(r["id"], r["passed"], r["avg_ms"]) for r in yt_tie["results"]] == [
+            ("general_ALT13", 3, 743),
+            ("general_FAKE_TLS_AUTO_ALT4", 3, 740),
+            ("baseline", 0, 900),
+        ]
+
+        non_yt_tie = json.loads(sec["NON_YT_TIE"])
+        assert non_yt_tie["best_strategy"] == "general_FAKE_TLS_AUTO_ALT4"
+        assert [(r["id"], r["passed"], r["avg_ms"]) for r in non_yt_tie["results"]] == [
+            ("general_FAKE_TLS_AUTO_ALT4", 2, 740),
+            ("general_ALT13", 2, 743),
+            ("baseline", 0, 900),
+        ]
+
+        yt_score = json.loads(sec["YT_SCORE"])
+        assert yt_score["best_strategy"] == "general_FAKE_TLS_AUTO_ALT4"
+        assert yt_score["best_score"] == 3
+        assert [(r["id"], r["passed"]) for r in yt_score["results"]] == [
+            ("general_FAKE_TLS_AUTO_ALT4", 3),
+            ("general_ALT13", 2),
+            ("baseline", 0),
+        ]

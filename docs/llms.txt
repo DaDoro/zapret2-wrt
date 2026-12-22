@@ -18,7 +18,7 @@ uclient-fetch -qO /tmp/install.sh https://raw.githubusercontent.com/DaDoro/zapre
 
 Ключевые факты и замеры (Xiaomi Mi Router 4A Gigabit v1, `ramips/mt7621`, `mipsel_24kc`, 16 MB flash / 128 MB RAM, OpenWrt 25.12.5, 1 Gbps IPoE):
 
-- Текущий релиз: `v1.0.0` (`1.0.0-r1`).
+- Текущий релиз: `v1.0.9-r2` (`1.0.9-r2`).
 - Движок: `bol-van/zapret2` (`nfqws2` v1.0.9 + Lua). Пресеты: `Flowseal/zapret-discord-youtube` v2.0+.
 - Единственная обязательная зависимость ядра: `kmod-nft-queue` (без `python`, `jq`, `bash` и обязательного `curl`).
 - 11 архитектур OpenWrt: `mipsel_24kc`, `mips_24kc`, `aarch64_cortex-a53`, `aarch64_cortex-a72`, `aarch64_cortex-a76`, `aarch64_generic`, `arm_cortex-a7`, `arm_cortex-a9`, `arm_cortex-a15_neon-vfpv4`, `x86_64`, `riscv64_generic` + `luci-app-zapret2-wrt` (`noarch` / `all`).

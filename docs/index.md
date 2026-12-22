@@ -10,7 +10,7 @@ description: "Нативный пакет OpenWrt для zapret2 (nfqws2 v1.0.9 
 Нативный пакет **OpenWrt** для [`bol-van/zapret2`](https://github.com/bol-van/zapret2) (`nfqws2` v1.0.9 + Lua) с конвертером и валидатором стратегий [`Flowseal/zapret-discord-youtube`](https://github.com/Flowseal/zapret-discord-youtube) v2.0+, веб-интерфейсом **LuCI** (RU/EN) и встроенным тестером стратегий для **YouTube** и **Discord**.
 
 - **Целевые ОС:** OpenWrt 23.05 / 24.10 (`.ipk` / `opkg`) и OpenWrt 25.12+ (`.apk` / `apk`) с `fw4` (`nftables`).
-- **Версия релиза:** `v1.0.0` (`1.0.0-r1`).
+- **Версия релиза:** `v1.0.9-r2` (`1.0.9-r2`).
 - **Единственная обязательная зависимость ядра:** `kmod-nft-queue` (без `python`, `jq`, `bash` и обязательного `curl`).
 - **Лицензия:** [MIT](https://github.com/DaDoro/zapret2-wrt/blob/main/LICENSE) · **Репозиторий:** [DaDoro/zapret2-wrt](https://github.com/DaDoro/zapret2-wrt) · **Релизы:** [GitHub Releases](https://github.com/DaDoro/zapret2-wrt/releases) · [Changelog](https://github.com/DaDoro/zapret2-wrt/blob/main/CHANGELOG.md).
 

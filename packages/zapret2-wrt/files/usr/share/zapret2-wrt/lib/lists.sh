@@ -189,6 +189,27 @@ _z2_resolve_list_name() {
 	esac
 }
 
+_z2_ensure_autohostlist_owner() {
+	_zl_ao_path="$1"
+	[ -f "$_zl_ao_path" ] || return 0
+	if [ "$(id -u 2>/dev/null || echo 1)" -eq 0 ] && [ -n "${Z2_UID:-}" ]; then
+		_zl_ao_uid="${Z2_UID%%:*}"
+		_zl_ao_gid=""
+		case "$Z2_UID" in
+			*:*)
+				_zl_ao_gid="${Z2_UID#*:}"
+				_zl_ao_gid="${_zl_ao_gid%%,*}"
+				;;
+		esac
+		if [ -n "$_zl_ao_gid" ]; then
+			chown "${_zl_ao_uid}:${_zl_ao_gid}" "$_zl_ao_path" 2>/dev/null || true
+		else
+			chown "$_zl_ao_uid" "$_zl_ao_path" 2>/dev/null || true
+		fi
+		chmod 0644 "$_zl_ao_path" 2>/dev/null || true
+	fi
+}
+
 z2_prepare_lists() {
 	_zl_out_dir="${1:-$Z2_RUN_DIR/lists}"
 	mkdir -p "$_zl_out_dir" || return 1
@@ -243,6 +264,7 @@ z2_prepare_lists() {
 	if [ "$_zl_autohost" = "1" ]; then
 		mkdir -p "$Z2_ETC_DIR/lists" || return 1
 		: >> "$Z2_ETC_DIR/lists/autohostlist.txt" || return 1
+		_z2_ensure_autohostlist_owner "$Z2_ETC_DIR/lists/autohostlist.txt"
 	fi
 
 	return 0
@@ -269,6 +291,7 @@ z2_list_clean() {
 		return 1
 	fi
 	mv -f "$_zl_tmp" "$_zl_target" || { rm -f "$_zl_tmp"; return 1; }
+	[ "$_zl_base" = "autohostlist.txt" ] && _z2_ensure_autohostlist_owner "$_zl_target"
 	return 0
 }
 
@@ -354,6 +377,8 @@ z2_list_add() {
 	elif [ ! -f "$_zl_ufile" ]; then
 		: > "$_zl_ufile"
 	fi
+
+	[ "$_ZL_CANON" = "autohostlist" ] && _z2_ensure_autohostlist_owner "$_zl_ufile"
 
 	rm -f "$_zl_cand_file" "$_zl_exist_file" "$_zl_new_file"
 	printf '%s\n' "$_zl_added"
@@ -466,6 +491,7 @@ z2_list_remove() {
 
 	if [ "$_zl_removed" -gt 0 ]; then
 		mv -f "$_zl_tmp_file" "$_zl_ufile" || { rm -f "$_zl_tmp_file"; return 1; }
+		[ "$_ZL_CANON" = "autohostlist" ] && _z2_ensure_autohostlist_owner "$_zl_ufile"
 	else
 		rm -f "$_zl_tmp_file"
 	fi
