@@ -50,6 +50,9 @@ _z2_activate_files() (
 	# These moves stay within tmpfs. Keep the old generation until every
 	# rename succeeds, including the files used for status and hotplug.
 	mkdir "$_stage/before" || exit 1
+	if [ "$(id -u)" = 0 ]; then
+		chmod a+x "$Z2_RUN_DIR" || exit 1
+	fi
 	if [ "$(z2_uci_get main autohostlist 0)" = 1 ]; then
 		mkdir -p "$Z2_ETC_DIR/lists" && : >> "$Z2_ETC_DIR/lists/autohostlist.txt" || exit 1
 		_z2_ensure_autohostlist_owner "$Z2_ETC_DIR/lists/autohostlist.txt"

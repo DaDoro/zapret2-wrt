@@ -470,7 +470,7 @@ return view.extend({
 			E('div', { 'class': 'z2-card-head', 'style': 'margin-bottom:0' }, [
 				E('div', {}, [
 					E('h3', { 'class': 'z2-card-title' }, _('Strategy Tester')),
-					E('p', { 'class': 'z2-card-sub' }, _('Scores count completed HTTP requests with a 2xx or 3xx response. A response alone does not confirm access to content.'))
+					E('p', { 'class': 'z2-card-sub' }, _('Scores count completed HTTP requests (HTTP 100-599). A response alone does not confirm access to content.'))
 				])
 			]),
 			E('div', { 'class': 'z2-mode-grid' }, modeBtns),

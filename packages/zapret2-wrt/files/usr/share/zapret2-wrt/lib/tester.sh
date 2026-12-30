@@ -703,10 +703,8 @@ _zt_probe_url() {
 			code = (code_s ~ /^[0-9]+$/ ? code_s + 0 : 0)
 			ms = (time_s ~ /^[0-9]+(\.[0-9]+)?$/ ? int((time_s + 0) * 1000) : 0)
 			if (ms < 0) ms = 0
-			if (rc == 0 && code >= 200 && code < 400) {
+			if (rc == 0 && code >= 100 && code <= 599) {
 				printf "ok %d %d ok\n", code, ms
-			} else if (rc == 0 && code >= 100 && code <= 599) {
-				printf "fail %d %d http_status\n", code, ms
 			} else if (rc == 28) {
 				printf "fail %d %d timeout\n", code, ms
 			} else if (rc == 35 || rc == 56 || err ~ /reset|ssl|tls|handshake/) {
@@ -743,7 +741,7 @@ _zt_probe_url() {
 			low = tolower(raw)
 			if (match(raw, /HTTP error [1-5][0-9][0-9]/)) {
 				code = substr(raw, RSTART + 11, 3) + 0
-				printf "fail %d %d http_error\n", code, ms
+				printf "ok %d %d ok\n", code, ms
 			} else if (low ~ /timed? ?out|timeout/) {
 				printf "fail 0 %d timeout\n", ms
 			} else if (low ~ /reset|ssl|tls|handshake/) {
@@ -1143,6 +1141,11 @@ _zt_start_candidate() (
 		: > "$Z2_AUTOHOSTLIST_FILE" || { echo lists_failed; return 1; }
 	fi
 	_z2_ensure_autohostlist_owner "$Z2_AUTOHOSTLIST_FILE"
+	# rpcd runs with umask 077; nfqws2 opens lists and autohostlist after dropping to Z2_UID.
+	if [ "$(id -u)" = 0 ]; then
+		chmod 0711 "$_zt_work_dir" "$Z2_RUN_DIR" "$Z2_RUN_DIR/lists" &&
+			chmod 0644 "$Z2_RUN_DIR/lists/"*.txt || { echo lists_failed; return 1; }
+	fi
 	z2_render "$Z2_RUN_DIR/args.conf" "$Z2_RUN_DIR/ports.env" >/dev/null 2>&1 ||
 		{ echo render_failed; return 1; }
 	z2_validate "$Z2_RUN_DIR/args.conf" "$Z2_RUN_DIR/ports.env" >/dev/null 2>&1 ||
@@ -1340,6 +1343,9 @@ _zt_worker() {
 
 	_zt_work_dir="$Z2_JOBS_DIR/.work_${_zt_job_id}"
 	mkdir -p "$_zt_work_dir" "$Z2_RUN_DIR" || return 1
+	if [ "$(id -u)" = 0 ]; then
+		chmod a+x "$Z2_RUN_DIR" "$Z2_JOBS_DIR" && chmod 0711 "$_zt_work_dir" || return 1
+	fi
 	_zt_meta_tsv="$_zt_work_dir/meta.tsv"
 	_zt_targets_file="$_zt_work_dir/targets.txt"
 	_zt_cands_file="$_zt_work_dir/candidates.txt"

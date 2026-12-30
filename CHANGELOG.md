@@ -3,6 +3,15 @@
 Все заметные изменения в проекте `zapret2-wrt` документируются в этом файле.
 Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), нумерация версий следует [Semantic Versioning](https://semver.org/lang/ru/).
 
+## [1.0.9-r4] - 2026-12-31
+
+[Заметки о выпуске 1.0.9-r4](docs/releases/1.0.9-r4.md)
+
+### Исправлено
+
+- **Тестер стратегий (`validation_failed` под `rpcd` / `umask 0077`):** выставляются права прохода (`chmod a+x` на `Z2_RUN_DIR`/`Z2_JOBS_DIR`, `0711` на временные каталоги кандидата и `lists/`) и чтения (`0644` на `lists/*.txt`) в `tester.sh`, `lists.sh` и `transaction.sh`, чтобы `nfqws2` после сброса прав до `--uid=1:1` (`daemon:daemon`) мог проверять и читать списки и `autohostlist.txt` при запуске из LuCI.
+- **Тестер стратегий (критерий HTTP-проб):** возвращён зачёт любого завершённого HTTP-ответа `100..599` при успешном завершении транспорта (`rc == 0` для `curl` и `HTTP error 100..599` для `uclient-fetch`), чтобы рабочие цели вроде `gateway.discord.gg` (`404`), `cdn.discordapp.com` (`403`), `updates.discord.com` (`404`), `i.ytimg.com` (`404`), `redirector.googlevideo.com` (`404`), `www.gstatic.com` (`404`) и GGC-нод (`404`) не помечались как `fail http_status`; таймауты и обрывы соединения по-прежнему считаются отказом. Обновлена подсказка во вкладке тестера LuCI.
+
 ## [1.0.9-r3] - 2026-12-30
 
 [Обновление с r2 и изменения для интеграций](docs/releases/1.0.9-r3.md)

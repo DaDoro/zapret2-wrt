@@ -2079,7 +2079,7 @@ msgid "Saved for the next service start."
 msgstr ""
 
 #: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
-msgid "Scores count completed HTTP requests with a 2xx or 3xx response. A response alone does not confirm access to content."
+msgid "Scores count completed HTTP requests (HTTP 100-599). A response alone does not confirm access to content."
 msgstr ""
 
 #: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js

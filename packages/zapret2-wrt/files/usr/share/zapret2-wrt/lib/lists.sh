@@ -259,6 +259,10 @@ z2_prepare_lists() {
 
 	rm -rf "$_zl_tmp_dir"
 
+	if [ "$(id -u 2>/dev/null || echo 1)" -eq 0 ]; then
+		chmod 0711 "$_zl_out_dir" && chmod 0644 "$_zl_out_dir/"*.txt || return 1
+	fi
+
 	_zl_autohost="$(z2_uci_get main autohostlist 0)"
 	if [ "$_zl_autohost" = "1" ] && [ "${Z2_STAGING:-0}" != 1 ]; then
 		mkdir -p "$Z2_ETC_DIR/lists" || return 1

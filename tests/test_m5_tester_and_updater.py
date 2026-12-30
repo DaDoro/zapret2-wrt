@@ -1339,27 +1339,67 @@ def test_current_and_http_transport_criteria() -> None:
 unset Z2_TEST_PROBE_CMD
 echo 'T2 = "https://t2.example.test"' >> "$Z2_ETC_DIR/targets.txt"
 echo 'T3 = "https://t3.example.test"' >> "$Z2_ETC_DIR/targets.txt"
+echo 'T4 = "https://t4.example.test"' >> "$Z2_ETC_DIR/targets.txt"
 cat > "$WORK/mockbin/curl" <<'EOF'
 #!/bin/sh
 case "$*" in
     *t1.example.test*) echo '200 0.01'; exit 28 ;;
     *t2.example.test*) echo '403 0.01' ;;
-    *t3.example.test*) echo '200 0.01' ;;
+    *t3.example.test*) echo '404 0.01' ;;
+    *t4.example.test*) echo '200 0.01' ;;
 esac
 EOF
 chmod +x "$WORK/mockbin/curl"
 echo "@@CURRENT@@"
 ctl test start --mode current --json
 test "$(wc -l < "$WORK/service.log")" -eq 1
+# Also verify uclient-fetch treats HTTP 404/403 responses as completed OK
+rm -f "$WORK/mockbin/curl"
+cat > "$WORK/mockbin/uclient-fetch" <<'EOF'
+#!/bin/sh
+case "$*" in
+    *t1.example.test*) echo 'Connection timed out' >&2; exit 1 ;;
+    *t2.example.test*) echo 'HTTP error 403' >&2; exit 1 ;;
+    *t3.example.test*) echo 'HTTP error 404' >&2; exit 1 ;;
+    *t4.example.test*) exit 0 ;;
+esac
+EOF
+chmod +x "$WORK/mockbin/uclient-fetch"
+echo "@@UCLIENT@@"
+PATH="$WORK/mockbin:/bin:/usr/bin" sh -c '
+    # Hide system curl if present so uclient-fetch branch runs
+    if command -v curl >/dev/null 2>&1; then
+        mkdir -p "$WORK/nocurl"
+        for d in /bin /usr/bin; do
+            for b in "$d"/*; do
+                [ -e "$b" ] || continue
+                [ "${b##*/}" = curl ] && continue
+                ln -sf "$b" "$WORK/nocurl/${b##*/}" 2>/dev/null || true
+            done
+        done
+        export PATH="$WORK/mockbin:$WORK/nocurl"
+    fi
+    sh "$Z2_CTL" test start --mode current --json
+'
 """)
     cur = json.loads(results["CURRENT"])
     assert cur["state"] == "completed" and cur["restored"] is None
-    assert cur["initial_score"] == 1 and cur["best_strategy"] == ""
+    assert cur["initial_score"] == 3 and cur["best_strategy"] == ""
     probes = cur["results"][0]["targets"]
     assert [(t["code"], t["responded"], t["completed"], t["ok"]) for t in probes] == [
         (200, True, False, False),
-        (403, True, True, False),
+        (403, True, True, True),
+        (404, True, True, True),
         (200, True, True, True),
+    ]
+    uc = json.loads(results["UCLIENT"])
+    assert uc["state"] == "completed" and uc["initial_score"] == 3
+    uc_probes = uc["results"][0]["targets"]
+    assert [(t["code"], t["responded"], t["completed"], t["ok"]) for t in uc_probes] == [
+        (0, False, False, False),
+        (403, True, True, True),
+        (404, True, True, True),
+        (0, True, True, True),
     ]
 
 

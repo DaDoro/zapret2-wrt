@@ -311,3 +311,95 @@ test "$(cat /tmp/etc/lists/autohostlist.txt)" = original.example
 test ! -e /tmp/run/lists
 test -z "$(find /tmp -maxdepth 1 -name 'z2-lists.*')"
 """)
+
+
+def test_tester_and_apply_access_under_rpcd_umask():
+    """rpcd runs with umask 077; nfqws2 must still access lists after droproot."""
+    run_busybox(r"""
+export Z2_UID="$(id -u daemon):$(id -g daemon)"
+export Z2_NFQWS2=/tmp/bin/check
+export Z2_NFQUEUE_PROC=/tmp/nfqueue
+export Z2_TEST_SETTLE_SEC=0
+export Z2_TEST_PROBE_CMD=/tmp/bin/probe
+cat >/tmp/bin/check <<'EOF'
+#!/bin/sh
+set -eu
+file="${1#@}"
+grep -q '^--dry-run' "$file" || exit 0
+hl="$(sed -n 's/^--hostlist=//p' "$file" | head -n1)"
+auto="$(sed -n 's/^--hostlist-auto=//p' "$file" | head -n1)"
+test -n "$hl" && test -n "$auto"
+export hl auto
+su -s /bin/sh daemon -c 'test -r "$hl" && test -r "$auto" && test -w "$auto"'
+touch /tmp/checked-dryrun
+EOF
+cat >/tmp/bin/probe <<'EOF'
+#!/bin/sh
+echo "ok 200 10 ok"
+EOF
+cat >/tmp/bin/pidof <<'EOF'
+#!/bin/sh
+[ -s /tmp/mock.pid ] && cat /tmp/mock.pid
+EOF
+cat >/tmp/bin/nft <<'EOF'
+#!/bin/sh
+[ -s /tmp/mock.pid ] || exit 1
+echo 'tcp dport 443 queue flags bypass to 200'
+EOF
+cat >/tmp/init <<'EOF'
+#!/bin/sh
+set -eu
+case "$1" in
+  stop)
+    rm -f /tmp/mock.pid /tmp/nfqueue
+    ;;
+  restart|start)
+    hl="$(sed -n 's/^--hostlist=//p' "$Z2_RUN_DIR/args.conf" | head -n1)"
+    auto="$(sed -n 's/^--hostlist-auto=//p' "$Z2_RUN_DIR/args.conf" | head -n1)"
+    test -n "$hl" && test -n "$auto"
+    export hl auto
+    su -s /bin/sh daemon -c 'test -r "$hl" && test -r "$auto" && test -w "$auto"'
+    touch /tmp/checked-runtime
+    n=1
+    [ -s /tmp/mock.seq ] && n=$(( $(cat /tmp/mock.seq) + 1 ))
+    echo "$n" > /tmp/mock.seq
+    # Use a real live PID distinct per restart by spawning a tiny sleep
+    if [ -s /tmp/mock.pid ]; then kill "$(cat /tmp/mock.pid)" 2>/dev/null || true; fi
+    sleep 60 </dev/null >/dev/null 2>&1 &
+    echo "$!" > /tmp/mock.pid
+    printf '200 0 0 0 0 0 0 0 0\n' > /tmp/nfqueue
+    ;;
+esac
+EOF
+chmod +x /tmp/bin/check /tmp/bin/probe /tmp/bin/pidof /tmp/bin/nft /tmp/init
+cat > /tmp/etc/imports/general.preset <<'EOF'
+# id: general
+# ports_tcp: 443
+[profile:Domain TLS]
+--filter-tcp=443
+--hostlist={{LIST_GENERAL}}
+EOF
+echo original.example > /tmp/etc/lists/autohostlist.txt
+ctl set-toggle preset general
+ctl set-toggle autohostlist 1
+ctl set-toggle hooks_enabled 0
+ctl set-toggle ubus_events 0
+
+# Simulate rpcd (umask 077) with a brand-new Z2_RUN_DIR
+rm -rf /tmp/rpcd-run
+export Z2_RUN_DIR=/tmp/rpcd-run
+umask 077
+
+# 1) Apply must leave Z2_RUN_DIR traversable and lists readable by daemon
+ctl apply
+su -s /bin/sh daemon -c 'test -r /tmp/rpcd-run/lists/list-general.txt'
+
+# 2) Strategy tester must validate and run candidates cleanly under umask 077
+ctl test start --mode custom --targets https://example.com --scope quick --timeout 2 --json > /tmp/test.out
+if [ -s /tmp/mock.pid ]; then kill "$(cat /tmp/mock.pid)" 2>/dev/null || true; fi
+grep -q '"state":"completed"' /tmp/rpcd-run/jobs/test.state.json
+! grep -q 'validation_failed' /tmp/rpcd-run/jobs/test.state.json || exit 1
+test -e /tmp/checked-dryrun
+test -e /tmp/checked-runtime
+test "$(cat /tmp/etc/lists/autohostlist.txt)" = original.example
+""")
