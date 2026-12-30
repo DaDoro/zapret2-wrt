@@ -3,7 +3,7 @@
 Все заметные изменения в проекте `zapret2-wrt` документируются в этом файле.
 Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), нумерация версий следует [Semantic Versioning](https://semver.org/lang/ru/).
 
-## [1.0.9-r3] — кандидат к выпуску
+## [1.0.9-r3] - 2026-12-30
 
 [Обновление с r2 и изменения для интеграций](docs/releases/1.0.9-r3.md)
 
