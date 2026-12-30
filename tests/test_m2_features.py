@@ -195,6 +195,10 @@ def _make_uci_config(
 def _extract_x86_64_nfqws2_and_lua(dst_dir: Path) -> tuple[Path, Path]:
     """Extract linux-x86_64/nfqws2 and uncompressed upstream Lua files from tarball."""
     bin_dst = dst_dir / "nfqws2"
+    # TemporaryDirectory defaults to 0700 on Linux. The read-only bind
+    # mount must be searchable by the engine's unprivileged container UID.
+    if os.name != "nt":
+        dst_dir.chmod(0o711)
     lua_dst = dst_dir / "lua"
     lua_dst.mkdir(parents=True, exist_ok=True)
     with tarfile.open(TARBALL_PATH, mode="r:*") as tf:
