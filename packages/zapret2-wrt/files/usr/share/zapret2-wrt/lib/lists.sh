@@ -111,21 +111,20 @@ _z2_clean_dedup_files() {
 	_zl_out="$2"
 	shift 2
 
-	_zl_has=0
+	# Do not hide a read failure behind the exit status of the cleaner.
+	_zl_raw="$_zl_out.raw.$$"
+	: > "$_zl_raw" || return 1
 	for _zl_f in "$@"; do
-		[ -n "$_zl_f" ] && [ -r "$_zl_f" ] && { _zl_has=1; break; }
+		[ -n "$_zl_f" ] && [ -e "$_zl_f" ] || continue
+		if ! { cat "$_zl_f" && printf '\n'; } >> "$_zl_raw"; then
+			rm -f "$_zl_raw"
+			return 1
+		fi
 	done
-
-	if [ "$_zl_has" -eq 0 ]; then
-		: > "$_zl_out"
-		return 0
-	fi
-
-	# Pass existing files via stdin using cat (immune to empty-file quirks)
-	for _zl_f in "$@"; do
-		[ -n "$_zl_f" ] && [ -r "$_zl_f" ] && cat "$_zl_f"
-		[ -n "$_zl_f" ] && [ -r "$_zl_f" ] && printf '\n'
-	done | _z2_clean_stream_by_mode "$_zl_mode" > "$_zl_out"
+	_z2_clean_stream_by_mode "$_zl_mode" < "$_zl_raw" > "$_zl_out"
+	_zl_rc=$?
+	rm -f "$_zl_raw"
+	return "$_zl_rc"
 }
 
 _z2_resolve_list_name() {
@@ -261,7 +260,7 @@ z2_prepare_lists() {
 	rm -rf "$_zl_tmp_dir"
 
 	_zl_autohost="$(z2_uci_get main autohostlist 0)"
-	if [ "$_zl_autohost" = "1" ]; then
+	if [ "$_zl_autohost" = "1" ] && [ "${Z2_STAGING:-0}" != 1 ]; then
 		mkdir -p "$Z2_ETC_DIR/lists" || return 1
 		: >> "$Z2_ETC_DIR/lists/autohostlist.txt" || return 1
 		_z2_ensure_autohostlist_owner "$Z2_ETC_DIR/lists/autohostlist.txt"

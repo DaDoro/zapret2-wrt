@@ -310,6 +310,9 @@ return view.extend({
 			uptimeText
 		);
 
+		if (status.saved && status.saved.pending)
+			r.heroSub.textContent += ' · ' + _('Pending changes for %s (%s)').format(status.saved.id, formatModeLabel(status.saved.mode));
+
 		this.updateAlerts(status, false);
 
 		r.kvMode.textContent = modeLabel;
@@ -328,12 +331,12 @@ return view.extend({
 		r.statPresetsVer.textContent = versions.presets || '—';
 		r.statUptime.textContent = service.running ? api.formatUptime(service.uptime_sec) : '—';
 		r.statRss.textContent = service.running ? api.formatKb(service.rss_kb) : '—';
-		r.statRespawn.textContent = service.respawn_count != null ? String(service.respawn_count) : '0';
+		r.statRespawn.textContent = service.respawn_count != null ? String(service.respawn_count) : '—';
 		r.statQnum.textContent = nfqueue.qnum != null ? String(nfqueue.qnum) : '—';
-		r.statPktTcp.textContent = nfqueue.packets_tcp != null ? String(nfqueue.packets_tcp) : '0';
-		r.statPktUdp.textContent = nfqueue.packets_udp != null ? String(nfqueue.packets_udp) : '0';
-		r.statQDrop.textContent = nfqueue.queue_dropped != null ? String(nfqueue.queue_dropped) : '0';
-		r.statUDrop.textContent = nfqueue.user_dropped != null ? String(nfqueue.user_dropped) : '0';
+		r.statPktTcp.textContent = nfqueue.packets_tcp != null ? String(nfqueue.packets_tcp) : '—';
+		r.statPktUdp.textContent = nfqueue.packets_udp != null ? String(nfqueue.packets_udp) : '—';
+		r.statQDrop.textContent = nfqueue.queue_dropped != null ? String(nfqueue.queue_dropped) : '—';
+		r.statUDrop.textContent = nfqueue.user_dropped != null ? String(nfqueue.user_dropped) : '—';
 
 		r.kvPortsTcp.textContent = network.ports_tcp || '—';
 		r.kvPortsUdp.textContent = network.ports_udp || '—';
@@ -388,6 +391,8 @@ return view.extend({
 		var self = this;
 		if (this.isReadonly || this.actionBusy)
 			return;
+		if (!api.confirmOffload())
+			return;
 		this.setControlsBusy(true);
 
 		return api.fixFw4Offload().then(function(res) {
@@ -396,15 +401,8 @@ return view.extend({
 				api.notifyError(_('Failed to update firewall offloading: %s').format(api.extractError(res)));
 				return null;
 			}
-			return api.apply('fix_fw4_offload').then(function(applyRes) {
-				applyRes = applyRes || {};
-				if (applyRes.ok) {
-					api.notifySuccess(_('Firewall software offloading disabled and settings applied'));
-				} else {
-					api.notifyWarning(_('Firewall updated, but apply reported an issue: %s').format(api.extractError(applyRes)));
-				}
-				return self.refreshStatus(true);
-			});
+			api.notifySuccess(_('Firewall software offloading disabled and settings applied'));
+			return self.refreshStatus(true);
 		}, function(err) {
 			api.notifyError(_('Failed to update firewall offloading: %s').format(api.extractError(err)));
 		}).finally(function() {

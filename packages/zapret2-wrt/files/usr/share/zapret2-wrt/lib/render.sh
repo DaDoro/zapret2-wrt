@@ -207,6 +207,10 @@ _z2_render_preset_awk() {
 			exit 2
 		}
 
+		if (p_cnt == 0) {
+			print "render.sh: preset contains no profiles" > "/dev/stderr"
+			exit 2
+		}
 		use_ws = (youtube_ws != "disabled" && supports_ws == 1)
 
 		# Global args: qnum, fwmark, uid, optional debug=syslog
@@ -590,6 +594,12 @@ z2_render() {
 	preset_id="$(z2_uci_get main preset general_ALT13)"
 	autohostlist="$(z2_uci_get main autohostlist 0)"
 	debug_log="$(z2_uci_get main debug_log 0)"
+	if [ -r "$Z2_RUN_DIR/debug_until" ]; then
+		_zr_until="$(cat "$Z2_RUN_DIR/debug_until")"
+		if z2_is_uint "$_zr_until" && [ "$_zr_until" -gt "$(date +%s)" ]; then
+			debug_log=1
+		fi
+	fi
 
 	game_filter="$(z2_uci_get flowseal game_filter disabled)"
 	game_ports_tcp="$(z2_uci_get flowseal game_ports_tcp 1024-65535)"
@@ -679,6 +689,11 @@ z2_render() {
 			;;
 	esac
 
+	if grep -qE '\{\{[[:alnum:]_]+\}\}' "$_zr_tmp_args" || [ ! -s "$_zr_tmp_meta" ]; then
+		printf 'render.sh: incomplete preset or unresolved placeholder\n' >&2
+		rm -f "$_zr_tmp_args" "$_zr_tmp_meta"
+		return 1
+	fi
 	meta_id="$(awk 'NR == 1 { print; exit }' "$_zr_tmp_meta")"
 	meta_name="$(awk 'NR == 2 { print; exit }' "$_zr_tmp_meta")"
 	eff_tcp="$(awk 'NR == 3 { print; exit }' "$_zr_tmp_meta")"

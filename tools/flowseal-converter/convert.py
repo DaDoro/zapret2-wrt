@@ -254,7 +254,7 @@ def _rewrite_token(token: str, seen_dedup: set[str]) -> str | None:
                     return None
                 seen_dedup.add(dedup_key)
                 return replacement
-            return _format_flag_value(flag, f"{{{{LISTS_DIR}}}}/{rel}")
+            raise ValueError(f"unsupported list reference: {rel}")
 
     # GameFilter variables
     value = _GF_TCP_RE.sub("{{GAME_FILTER_TCP}}", value)
@@ -467,6 +467,9 @@ def convert_bat_text(bat_text: str, filename: str) -> dict[str, Any]:
             when = _classify_when(lines)
             profiles.append({"name": prof_name, "when": when, "lines": lines})
 
+    if not profiles:
+        raise ValueError("no profiles produced from .bat input")
+
     all_text_parts = list(global_args)
     for tmpl in templates:
         all_text_parts.extend(tmpl["lines"])
@@ -487,6 +490,13 @@ def convert_bat_text(bat_text: str, filename: str) -> dict[str, Any]:
         templates=templates,
         profiles=profiles,
     )
+
+    check = re.sub(
+        r"\{\{(?:LUA_DIR|FAKES_DIR|LIST_GENERAL|LIST_GOOGLE|LIST_EXCLUDE|IPSET_ALL|"
+        r"IPSET_EXCLUDE|AUTOHOSTLIST|GAME_FILTER_TCP|GAME_FILTER_UDP)\}\}", "", preset_text
+    )
+    if re.search(r"\{\{\w+\}\}|%[a-zA-Z_]\w*%", check):
+        raise ValueError("unsupported placeholder")
 
     return {
         "id": preset_id,
@@ -631,6 +641,12 @@ def convert_bundle(
         "youtube_ws_modes": YOUTUBE_WS_MODES,
         "fakes": sorted(fake_names),
         "lua_files": sorted(lua_names),
+        # A preset update never installs executable Lua. This pins the exact
+        # revision of the Flowseal scripts required from the core package.
+        "required_lua_sha256": {
+            name: hashlib.sha256((lua_dir / name).read_bytes()).hexdigest()
+            for name in sorted(lua_names)
+        },
         "presets": preset_entries,
     }
 

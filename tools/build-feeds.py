@@ -88,7 +88,7 @@ def _extract_ipk_control(ipk_path: Path) -> str:
 def _write_gzip_file(output_path: Path, raw: bytes) -> None:
     """Write deterministic gzip file (mtime=0, empty filename)."""
     with output_path.open("wb") as raw_fh:
-        with gzip.GzipFile(filename="", mode="wb", fileobj=raw_fh, mtime=0) as gz:
+        with gzip.GzipFile(filename="", mode="wb", fileobj=raw_fh, compresslevel=9, mtime=0) as gz:
             gz.write(raw)
 
 
@@ -122,9 +122,10 @@ def cmd_ipk_index(args: argparse.Namespace) -> int:
         usign_bin = shutil.which("usign")
         if usign_bin is None:
             print(
-                "WARNING: usign not found in PATH; skipping Packages.sig generation.",
+                "ERROR: signing requested but usign was not found.",
                 file=sys.stderr,
             )
+            return 2
 
     pkg_dirs = _find_package_dirs(feed_dir, "*.ipk")
     if not pkg_dirs:
@@ -369,7 +370,7 @@ def cmd_render_index_html(args: argparse.Namespace) -> int:
     repo_esc = html.escape(repo, quote=True)
     ver_esc = html.escape(version, quote=True)
     owner, name = repo.split("/", 1)
-    pages_base = html.escape(f"https://{owner}.github.io/{name}", quote=True)
+    pages_base = html.escape(f"https://{owner.lower()}.github.io/{name}", quote=True)
     gh_base = html.escape(f"https://github.com/{repo}", quote=True)
     raw_install = html.escape(f"https://raw.githubusercontent.com/{repo}/main/scripts/install.sh", quote=True)
 
@@ -472,16 +473,21 @@ def cmd_render_index_html(args: argparse.Namespace) -> int:
 
     <div class="card">
       <h2>One-command install</h2>
-      <p class="muted">Run on OpenWrt 23.05, 24.10, or 25.12+ (auto-detects architecture and opkg/apk):</p>
-      <pre><code>curl -fsSL {raw_install} | sh</code></pre>
+      <p class="muted">Run on OpenWrt 23.05, 24.10, or 25.12+. This adds a trusted third-party repository. To pin the signing key, verify its SHA-256 independently and append <code>--key-sha256 HASH</code>.</p>
+      <pre><code>uclient-fetch -qO /tmp/install.sh {raw_install} &amp;&amp; sh /tmp/install.sh --add-feed</code></pre>
     </div>
 
     <div class="card">
       <h2>Package Feeds</h2>
       <ul>
-        <li><a href="apk/">APK v3 feed (OpenWrt 25.12+)</a> &mdash; <code>{pages_base}/apk/</code></li>
-        <li><a href="ipk/">IPK / opkg feed (OpenWrt 23.05 / 24.10)</a> &mdash; <code>{pages_base}/ipk/</code></li>
+        <li>APK v3 (OpenWrt 25.12+) &mdash; <a href="apk/zapret2-wrt.rsa.pub">public key</a>
+          <pre><code>{pages_base}/apk/&lt;arch&gt;/packages.adb
+{pages_base}/apk/noarch/packages.adb</code></pre></li>
+        <li>IPK / opkg (OpenWrt 23.05 / 24.10) &mdash; <a href="ipk/zapret2-wrt.pub">public key</a>
+          <pre><code>src/gz zapret2_wrt {pages_base}/ipk/&lt;arch&gt;
+src/gz zapret2_wrt_luci {pages_base}/ipk/all</code></pre></li>
       </ul>
+      <p class="muted">Replace &lt;arch&gt; with your OpenWrt package architecture. See the <a href="install/">installation guide</a> for key verification and upgrade instructions.</p>
     </div>
 
     <div class="card">

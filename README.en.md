@@ -17,6 +17,8 @@ Native **OpenWrt** package for [`bol-van/zapret2`](https://github.com/bol-van/za
 **License:** [MIT](https://github.com/DaDoro/zapret2-wrt/blob/main/LICENSE). **Changelog:** [CHANGELOG.md](https://github.com/DaDoro/zapret2-wrt/blob/main/CHANGELOG.md).  
 **Sole mandatory core dependency:** `kmod-nft-queue` (zero `python`, `jq`, `bash`, or mandatory `curl`).
 
+> **Upgrading from IPK 1.0.9-r2?** Use the updated `install.sh --add-feed`. The old removal script disables autostart during a direct `opkg upgrade`. [Migration notes](docs/releases/1.0.9-r3.md).
+
 ---
 
 ## Install in 3 Steps
@@ -25,16 +27,16 @@ Native **OpenWrt** package for [`bol-van/zapret2`](https://github.com/bol-van/za
    ```sh
    ssh root@192.168.1.1
    ```
-2. **Paste one command** *(recommended with `--add-feed`)* and press `Enter` *(auto-detects `apk`/`opkg` and architecture, checks free flash and `SHA256SUMS`; on OpenWrt 25.12+ after `Proceed? [y/N]` confirmation, explicitly installs the public key `/etc/apk/keys/zapret2-wrt.rsa.pub` and adds the signed feed so `apk` verifies signatures without `--allow-untrusted`)*:
+2. Install the latest packages by name from the signed feed. Check the signing key fingerprint independently and use `--key-sha256 HASH` to pin it. Unattended installs require `--yes`.
    ```sh
    uclient-fetch -qO /tmp/install.sh https://raw.githubusercontent.com/DaDoro/zapret2-wrt/main/scripts/install.sh && sh /tmp/install.sh --add-feed
    ```
    *(If you prefer not to add a key to `/etc/apk/keys/`, omit `--add-feed` — packages are still verified against `SHA256SUMS` and `/etc/apk/keys/` stays untouched.)*
-3. **Open `http://192.168.1.1`** → **Services → Zapret2** → click **Fix automatically** if `fw4_offload_conflict` appears, then open **Strategy Tester**, run a test, and click **Apply Winner**.
+3. Open **Services → Zapret2** in LuCI and check the queue and service status. Use `current` to test without restarting. Other comparison modes temporarily interrupt traffic processing on all devices.
 
 > **Can I install directly in the LuCI browser UI (without SSH)?**  
 > Yes on **OpenWrt 23.05 / 24.10 (`opkg`)** via *System → Software → Download and install package / Upload Package* (install `kmod-nft-queue`, then core `.ipk`, then LuCI `.ipk`).  
-> On **OpenWrt 25.12+ (`apk`)**, packages and the feed are cryptographically signed. After trusting the repository public key once (automatically via `install.sh --add-feed`, or with `uclient-fetch -qO /etc/apk/keys/zapret2-wrt.rsa.pub https://dadoro.github.io/zapret2-wrt/apk/zapret2-wrt.rsa.pub`), LuCI *System → Software* (`Update lists`, `Install`, `Upgrade`, URL install, and `Upload Package`) also works without `UNTRUSTED signature`.  
+> For **OpenWrt 25.12+**, install from the signed APK feed by name. Installing a local APK can pin its hash in `/etc/apk/world`. Re-run the installer with `--add-feed` to migrate.
 > Full manual/feed instructions, key removal, and all 11 architectures: [Installation](https://dadoro.github.io/zapret2-wrt/install/). Migrating from `remittor/zapret-openwrt`? See the [migration guide](https://dadoro.github.io/zapret2-wrt/MIGRATION/).
 
 ---
@@ -42,24 +44,24 @@ Native **OpenWrt** package for [`bol-van/zapret2`](https://github.com/bol-van/za
 ## Why `zapret2-wrt`
 
 - **`nfqws2` + Lua & Flowseal 2.0+ presets out of the box** — instead of manually porting Windows `.bat` scripts, strategies (`general_ALT13`, etc.) are converted and verified with `nfqws2 --dry-run` at build time and before every apply.
-- **Tiny footprint with no extra daemon** — `471.7 KiB` `.apk` / `470.5 KiB` `.ipk` (core), `64.0 KiB` `.apk` / `64.5 KiB` `.ipk` (LuCI), `~1.4–1.9 MiB` RSS, and **`0 B` idle RAM** for UI, API, and hooks (fits 16 MiB flash / 128 MiB RAM routers).
-- **Safe `fw4` / `nftables` + `flowoffload=hardware`** — detects and fixes `fw4_offload_conflict` in 1 click while keeping **`~900 Mbps`** on a 1 Gbps IPoE link (MT7621).
-- **Zero-Brick reliability & built-in Strategy Tester** — `procd` with `respawn`, atomic `apply` with `last-good/` snapshot and auto-`rollback`, safe preset benchmarking (`current`, `quick`, `all`, `youtube`, `custom`) with automatic restore.
-- **Native `.apk` & `.ipk` packages + open API** — 11 OpenWrt architectures, SHA-256-verified GitHub Pages feeds, 34 `ubus` methods, `hooks.d/`, optional Watchdog, and automatic `sysupgrade` persistence.
+- **LuCI** uses the existing `uhttpd` and `rpcd` services.
+- **Offload diagnostics.** LuCI detects conflicting `fw4` settings and asks for confirmation before changing them.
+- **Recovery** keeps two verified snapshots. The tester checks whether the original service was restored.
+- **Native `.apk` & `.ipk` packages + open API** — 11 OpenWrt architectures, SHA-256-verified GitHub Pages feeds, 37 `ubus` methods, `hooks.d/`, optional Watchdog, and automatic `sysupgrade` persistence.
 
 ---
 
 ## Features
 
 - **Up-to-date engine & presets:** `nfqws2` v1.0.9 with Lua libraries and Flowseal 2.0+ presets (`general_ALT13`, etc.), validated via `nfqws2 --dry-run` at build time.
-- **Zero-Brick reliability:**
+- **Startup checks and recovery**
   - `procd` with automatic `respawn`;
   - mandatory `nfqws2 --dry-run` validation before apply;
-  - atomic `apply` with a `last-good/` snapshot and automatic `rollback` on failure;
-  - `fw4_offload_conflict` detection with a 1-click fix.
-- **Built-in Strategy Tester:** safe comparison of presets (`current`, `quick`, `all`, `youtube`, `custom` up to 30 URLs) with Step-0 baseline, automatic restoration of the previous strategy, live progress, 1-click winner apply, and `.txt` report export.
-- **Tiny footprint:** zero idle RAM overhead for UI, API, and hooks (no extra daemon, no second `uhttpd`) — designed for **16 MiB flash / 128 MiB RAM** routers.
-- **Open automation:** unified `ubus` API (34 methods: 16 read + 18 write), `zapret2-ctl` CLI, `/var/run/zapret2/status.json` (`schema: 1`), `ubus send zapret2.event`, `/etc/zapret2-wrt/hooks.d/*.sh` hooks, and optional cron Watchdog.
+  - `apply` verifies the daemon, queue and nft rules and reports whether rollback succeeded
+  - `fw4_offload_conflict` detection with confirmation before router-wide changes.
+- **Strategy Tester.** Compare completed HTTP requests against both the original strategy and an unprocessed baseline. Only a verified improvement can be applied.
+- **Memory use.** Requests, hooks and staging use RAM while running. Check available memory and overlay space before updating.
+- **Open automation:** unified `ubus` API (37 methods: 15 read, 20 write, 2 admin), `zapret2-ctl` CLI, `/var/run/zapret2/status.json` (`schema: 1`), `ubus send zapret2.event`, `/etc/zapret2-wrt/hooks.d/*.sh` hooks, and optional cron Watchdog.
 - **Upgrade & sysupgrade safe:** `/etc/config/zapret2` and `/etc/zapret2-wrt/` are automatically registered in `/etc/sysupgrade.conf` by `90-zapret2-wrt` and preserved across package upgrades and `sysupgrade`.
 
 ---
@@ -79,14 +81,14 @@ Packages are built for **11 OpenWrt targets** from **6 static `nfqws2` binaries*
 
 ## Real Hardware Benchmarks
 
-Measured on a **Xiaomi Mi Router 4A Gigabit v1** (`ramips/mt7621`, `mipsel_24kc`, 16 MiB flash / 128 MiB RAM, OpenWrt 25.12.5, 1 Gbps IPoE ISP):
+Previous build measured on a **Xiaomi Mi Router 4A Gigabit v1** (`ramips/mt7621`, `mipsel_24kc`, 16 MiB flash / 128 MiB RAM, OpenWrt 25.12.5, 1 Gbps IPoE ISP):
 
 | Metric | Value | Budget / Note |
 | --- | --- | --- |
-| `zapret2-wrt` package size (`mipsel_24kc`) | **471.7 KiB** `.apk` / **470.5 KiB** `.ipk` | Flash budget: ≤ 700 KiB |
-| `luci-app-zapret2-wrt` package size (`noarch`/`all`) | **64.0 KiB** `.apk` / **64.5 KiB** `.ipk` | Flash budget: ≤ 70 KiB |
-| `nfqws2` RSS memory | **~1.4–1.9 MiB** | Active process |
-| Idle UI / API / hooks RAM | **0 B** | No extra daemon, no second `uhttpd` |
+| `zapret2-wrt` package size (`mipsel_24kc`) | **471.7 KiB** `.apk` / **470.5 KiB** `.ipk` | Package size limit ≤ 700 KiB |
+| `luci-app-zapret2-wrt` package size (`noarch`/`all`) | **64.0 KiB** `.apk` / **64.5 KiB** `.ipk` | Package size limit ≤ 70 KiB |
+| `nfqws2` RSS | 1.4–1.9 MiB in the initial sample | After several days on OpenWrt 25.12.5, another sample showed 4.73–4.74 MiB RSS and a 6.13 MiB peak. Results vary with load. |
+| LuCI | No dedicated daemon | Requests use the existing server and temporary processes |
 | Speedtest (`flowoffload=hardware`) | **~900 Mbps** | On a 1 Gbps IPoE link |
 | Core dependency | **`kmod-nft-queue`** | No `python`, `jq`, `bash`, or `curl` |
 
@@ -103,9 +105,9 @@ The built-in Strategy Tester (`zapret2-ctl test start --mode youtube`) automatic
 
 After installation, open **Services → Zapret2** (`Службы → Zapret2`). Available in English and Russian with 5 tabs:
 
-1. **Overview** — service state, health (`ok` / `degraded` / `down` / `stopped`), active strategy, `nfqueue` packet/drop counters, uptime, RSS memory, versions, `fw4_offload_conflict` banner, and quick actions.
+1. **Overview** — service state, health (`ok` / `degraded` / `down` / `unknown` / `stopped`), active strategy, `nfqueue` packet/drop counters, uptime, RSS memory, versions, `fw4_offload_conflict` banner, and quick actions.
 2. **Strategies** — preset grid, Flowseal 2.0+ toggles (`game_filter`, `ipset_mode`, `youtube_ws`, `autohostlist`, active fake payloads), custom `.bin` upload (≤ 16 KiB), Flowseal `.bat` importer, Expert mode (`custom.profile` with `--dry-run`), and sticky deferred-apply bar.
-3. **Strategy Tester** — `current`, `quick`, `all`, `youtube`, and `custom` (up to 30 URLs) modes, Step-0 Baseline, live progress, 1-click Apply, and `.txt` report export.
+3. **Strategy Tester** — `current`, `quick`, `all`, `youtube`, and `custom` (up to 30 URLs) modes, live progress, 1-click Apply, and `.txt` report export.
 4. **Lists & Devices** — `check-domain` lookup, 6 editable lists (URL/duplicate auto-clean, > 128 KiB UI guard), and live DHCP/ARP LAN device exclusions (IP/CIDR/MAC) in `nftables`.
 5. **Settings & Diagnostics** — Network & Offload, Integration (API / `hooks.d/` / Watchdog), Diagnostics (temporary 5-min debug log, `logread`, `nft_dump`, Rollback, Backup & Restore `.tar.gz`), and Updates.
 
@@ -132,7 +134,7 @@ Two scheduled GitHub Actions workflows live in `.github/workflows/`:
 
 ## FAQ
 
-- **Why does `fw4_offload_conflict` appear?** — Global `firewall.@defaults[0].flow_offloading='1'` bypasses the `nftables` hook. Fix in 1 click in LuCI or via `ubus call zapret2 fix_fw4_offload`; built-in `flowoffload=hardware` preserves ~900 Mbps.
+- **Why does `fw4_offload_conflict` appear?** Global software offloading can bypass the queue. The LuCI fix disables it for the whole router, reloads the firewall and sets Zapret2 to hardware mode. Connections may be interrupted and throughput may change.
 - **YouTube videos fail with `tls_reset`?** — Try disabling `youtube_ws` (`zapret2-ctl set-toggle youtube_ws disabled && zapret2-ctl apply --reason youtube`) or run `zapret2-ctl test start --mode youtube`.
 - **Will it fit on a 16 MiB flash router?** — Yes: `zapret2-wrt` is 471.7 KiB `.apk` / 470.5 KiB `.ipk`, LuCI is 64.0 KiB / 64.5 KiB. You can also skip LuCI with `--no-luci`.
 - **How do I exclude a TV, console, or work PC?** — Use LuCI (**Lists & Devices**) or `zapret2-ctl devices exclude <IP|CIDR|MAC>`; exclusions apply live in `nftables` without restarting `nfqws2`.

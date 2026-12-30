@@ -296,6 +296,7 @@ z2_find_preset() {
 		''|*..*|*/*|*\\*) return 1 ;;
 	esac
 	for candidate in \
+		"$Z2_ETC_DIR/imports/${preset_id}.preset" \
 		"$Z2_ETC_DIR/presets/${preset_id}.preset" \
 		"$Z2_ETC_DIR/presets/presets/${preset_id}.preset" \
 		"$Z2_SHARE_DIR/presets/${preset_id}.preset"
@@ -329,44 +330,76 @@ z2_find_lua_dir() {
 	printf '%s\n' "$Z2_SHARE_DIR/lua"
 }
 
+# Nested ctl calls from rpcd and init inherit the owner, never the right
+# to release the caller's lock. The test job outlives its start command.
 z2_lock_acquire() {
-	max_wait="${1:-5}"
-	lock_dir="$Z2_RUN_DIR/lock"
+	_zlock="$Z2_RUN_DIR/lock"
 	mkdir -p "$Z2_RUN_DIR" || return 1
-	waited=0
-	while ! mkdir "$lock_dir" 2>/dev/null; do
-		if [ -f "$lock_dir/pid" ]; then
-			holder="$(cat "$lock_dir/pid" 2>/dev/null || true)"
-			if z2_is_uint "$holder"; then
-				if ! kill -0 "$holder" 2>/dev/null; then
-					z2_log warn "removing stale lock held by dead pid $holder"
-					rm -rf "$lock_dir"
-					continue
+	if [ -n "${Z2_LOCK_OWNER:-}" ] && [ "$(cat "$_zlock/pid" 2>/dev/null)" = "$Z2_LOCK_OWNER" ] &&
+	   kill -0 "$Z2_LOCK_OWNER" 2>/dev/null; then
+		return 0
+	fi
+	_zwait=0
+	while ! mkdir "$_zlock" 2>/dev/null; do
+		_zpid="$(cat "$_zlock/pid" 2>/dev/null)"
+		if z2_is_uint "$_zpid" && ! kill -0 "$_zpid" 2>/dev/null; then
+			if mkdir "$_zlock/reap" 2>/dev/null; then
+				if [ "$(cat "$_zlock/pid" 2>/dev/null)" = "$_zpid" ]; then
+					rm -f "$_zlock/pid"
 				fi
+				rmdir "$_zlock/reap" "$_zlock" 2>/dev/null || true
 			fi
+			continue
 		fi
-		if [ "$waited" -ge "$max_wait" ]; then
+		[ "$_zwait" -lt "${1:-5}" ] || return 1
+		sleep 1
+		_zwait=$((_zwait + 1))
+	done
+	printf '%s\n' "$$" > "$_zlock/pid" || { rm -rf "$_zlock"; return 1; }
+	export Z2_LOCK_OWNER="$$"
+	[ "${Z2_TESTER_INTERNAL:-0}" != 1 ] || return 0
+	_zjob="${Z2_JOBS_DIR:-$Z2_RUN_DIR/jobs}/test.lock/pid"
+	if [ -f "$_zjob" ]; then
+		_zpid="$(cat "$_zjob")"
+		if z2_is_uint "$_zpid" && kill -0 "$_zpid" 2>/dev/null &&
+		   ! grep -q '^State:[[:space:]]*Z' "/proc/$_zpid/status" 2>/dev/null; then
+			z2_lock_release
+			printf 'strategy test is running; stop it first\n' >&2
 			return 1
 		fi
-		sleep 1
-		waited=$((waited + 1))
-	done
-	printf '%s\n' "$$" > "$lock_dir/pid"
+	fi
+	if command -v z2_test_recover >/dev/null 2>&1; then
+		z2_test_recover || { z2_lock_release; return 1; }
+	fi
 	return 0
 }
 
 z2_lock_release() {
-	lock_dir="$Z2_RUN_DIR/lock"
-	if [ -d "$lock_dir" ]; then
-		if [ -f "$lock_dir/pid" ]; then
-			holder="$(cat "$lock_dir/pid" 2>/dev/null || true)"
-			if [ "$holder" = "$$" ] || [ -z "$holder" ]; then
-				rm -rf "$lock_dir"
-			fi
-		else
-			rm -rf "$lock_dir"
-		fi
+	[ "${Z2_LOCK_OWNER:-}" = "$$" ] || return 0
+	if [ "$(cat "$Z2_RUN_DIR/lock/pid" 2>/dev/null)" = "$$" ]; then
+		rm -rf "$Z2_RUN_DIR/lock"
 	fi
+	unset Z2_LOCK_OWNER
+}
+
+# Pre-split installations kept local imports at the top of the bundle.
+# Never overwrite a distinct local file, even after an interrupted migration.
+z2_migrate_imports() {
+	for _zm_file in "$Z2_ETC_DIR"/presets/*.preset; do
+		[ -f "$_zm_file" ] || continue
+		_zm_to="$Z2_ETC_DIR/imports/${_zm_file##*/}"
+		mkdir -p "$Z2_ETC_DIR/imports" || return 1
+		if [ -e "$_zm_to" ]; then
+			cmp -s "$_zm_file" "$_zm_to" || {
+				printf 'Conflicting local presets: %s and %s\n' "$_zm_file" "$_zm_to" >&2
+				return 1
+			}
+			rm -f "$_zm_file" || return 1
+		else
+			mv "$_zm_file" "$_zm_to" || return 1
+		fi
+	done
+	return 0
 }
 
 z2_record_event() {
@@ -392,8 +425,8 @@ z2_nfqws2_pid() {
 		for cmd_file in /proc/[0-9]*/cmdline; do
 			[ -r "$cmd_file" ] || continue
 			cmd="$(tr '\0' ' ' < "$cmd_file" 2>/dev/null || true)"
-			case "$cmd" in
-				*nfqws2*)
+			case "${cmd%% *}" in
+				nfqws2|*/nfqws2)
 					p="${cmd_file#/proc/}"
 					p="${p%/cmdline}"
 					if z2_is_uint "$p" && [ "$p" != "$$" ]; then
@@ -759,8 +792,7 @@ z2_uci_del_list() {
 		_z2_uci_fallback_mutate del_list "$_zc_sec" "$_zc_opt" "$_zc_val" "$_zc_file"
 		return $?
 	fi
-	uci -q del_list "${Z2_UCI_CONFIG}.${_zc_sec}.${_zc_opt}=${_zc_val}" 2>/dev/null || true
-	return 0
+	uci -q del_list "${Z2_UCI_CONFIG}.${_zc_sec}.${_zc_opt}=${_zc_val}"
 }
 
 z2_uci_commit() {

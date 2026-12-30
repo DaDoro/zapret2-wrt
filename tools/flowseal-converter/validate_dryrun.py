@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import itertools
+import hashlib
 import json
 import os
 import re
@@ -252,6 +253,15 @@ def stage_workspace(
         protected_lua.add(name)
 
     bundle_lua_dir = bundle_dir / "lua"
+    manifest = json.loads((bundle_dir / "manifest.json").read_text(encoding="utf-8"))
+    required = manifest.get("required_lua_sha256")
+    if required is not None:
+        actual = {
+            src.name: hashlib.sha256(src.read_bytes()).hexdigest()
+            for src in bundle_lua_dir.glob("*.lua")
+        }
+        if actual != required:
+            raise ValueError("Bundle Lua files do not match required_lua_sha256")
     if bundle_lua_dir.is_dir():
         for src in sorted(bundle_lua_dir.glob("*.lua")):
             if src.name in protected_lua:

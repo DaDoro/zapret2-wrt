@@ -3,7 +3,7 @@
 'require rpc';
 'require ui';
 
-/* Read RPC methods (16) */
+/* Read RPC methods */
 var callStatus = rpc.declare({
 	object: 'zapret2',
 	method: 'status'
@@ -89,7 +89,7 @@ var callUpdateCheck = rpc.declare({
 	params: ['url']
 });
 
-/* Write RPC methods (18) */
+/* Write RPC methods */
 var callServiceAction = rpc.declare({
 	object: 'zapret2',
 	method: 'service_action',
@@ -121,7 +121,7 @@ var callSetToggle = rpc.declare({
 var callListUpdate = rpc.declare({
 	object: 'zapret2',
 	method: 'list_update',
-	params: ['name', 'action', 'entries']
+	params: ['name', 'action', 'entries', 'revision', 'upload', 'size', 'checksum', 'apply']
 });
 
 var callDeviceAction = rpc.declare({
@@ -133,7 +133,7 @@ var callDeviceAction = rpc.declare({
 var callImportBat = rpc.declare({
 	object: 'zapret2',
 	method: 'import_bat',
-	params: ['content', 'mode', 'id', 'name']
+	params: ['content', 'mode', 'id', 'name', 'upload', 'size', 'checksum']
 });
 
 var callHookTest = rpc.declare({
@@ -156,7 +156,7 @@ var callFixFw4Offload = rpc.declare({
 var callCustomProfileSet = rpc.declare({
 	object: 'zapret2',
 	method: 'custom_profile_set',
-	params: ['content', 'validate_only']
+	params: ['content', 'validate_only', 'upload', 'size', 'checksum']
 });
 
 var callFakeUpload = rpc.declare({
@@ -174,7 +174,7 @@ var callDebugTemp = rpc.declare({
 var callBackupRestore = rpc.declare({
 	object: 'zapret2',
 	method: 'backup_restore',
-	params: ['data_b64']
+	params: ['data_b64', 'upload', 'size', 'checksum']
 });
 
 var callTestStart = rpc.declare({
@@ -194,12 +194,75 @@ var callUpdatePresets = rpc.declare({
 	params: ['url']
 });
 
-/* UCI commit helper */
-var callUciCommit = rpc.declare({
-	object: 'uci',
-	method: 'commit',
-	params: ['config']
+var callUpload = rpc.declare({
+	object: 'zapret2',
+	method: 'upload',
+	params: ['upload', 'offset', 'data_b64']
 });
+
+var strategyKeys = ['preset', 'game_filter', 'game_ports_tcp', 'game_ports_udp', 'ipset_mode',
+	'youtube_ws', 'autohostlist', 'active_fake_discord', 'active_fake_game', 'mode'];
+
+var callStrategyApply = rpc.declare({
+	object: 'zapret2',
+	method: 'strategy_apply',
+	params: strategyKeys.concat(['content', 'upload', 'checksum', 'size'])
+});
+
+var callNetworkApply = rpc.declare({
+	object: 'zapret2',
+	method: 'network_apply',
+	params: ['flowoffload', 'extra_ports_tcp', 'extra_ports_udp', 'pkt_out_tcp', 'pkt_in_tcp',
+		'pkt_out_udp', 'pkt_in_udp', 'disable_ipv6', 'filter_ttl_expired_icmp', 'lan_ifaces', 'wan_ifaces']
+});
+
+var callAccess = rpc.declare({
+	object: 'session',
+	method: 'access',
+	params: ['scope', 'object', 'function'],
+	expect: { access: false }
+});
+
+/* Keep serialized requests below rpcd's input limit. Only the last RPC
+ * may modify the destination, after size and Adler-32 verification. */
+function withPayload(value, isBase64, finish) {
+	var encoder = new TextEncoder();
+	if (encoder.encode(JSON.stringify(value)).length < 16384)
+		return finish(value, '', 0, '');
+
+	var data = value;
+	var size;
+	if (isBase64) {
+		size = atob(data).length;
+	} else {
+		var bytes = encoder.encode(value);
+		size = bytes.length;
+		var binary = '';
+		for (var i = 0; i < bytes.length; i += 8192)
+			binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+		data = btoa(binary);
+	}
+	if (size > 262144)
+		return Promise.reject(new Error(_('Upload exceeds 256 KiB.')));
+
+	var a = 1, b = 0;
+	for (var j = 0; j < data.length; j++) {
+		a = (a + data.charCodeAt(j)) % 65521;
+		b = (b + a) % 65521;
+	}
+	function next(id, offset) {
+		if (offset === data.length)
+			return finish('', id, size, String(b * 65536 + a));
+		var chunk = data.slice(offset, offset + 16384);
+		return callUpload(id, offset, chunk).then(function(part) {
+			if (!part || part.ok !== true || !part.upload || (id && part.upload !== id) ||
+			    part.offset !== offset + chunk.length)
+				throw new Error((part && part.error) || _('Incomplete upload.'));
+			return next(part.upload, part.offset);
+		});
+	}
+	return next('', 0);
+}
 
 function isValidUintMax(tok, maxLen, maxVal) {
 	if (!tok || tok.length > maxLen)
@@ -278,6 +341,11 @@ return baseclass.extend({
 	nftDump: function() { return callNftDump(); },
 	logs: function(lines) { return callLogs(lines); },
 	customProfileGet: function(from_preset) { return callCustomProfileGet(from_preset); },
+	canBackup: function() {
+		return Promise.all(['backup_export', 'backup_restore'].map(function(method) {
+			return callAccess('ubus', 'zapret2', method);
+		})).then(function(values) { return values.every(function(v) { return v === true; }); });
+	},
 	backupExport: function() { return callBackupExport(); },
 	testStatus: function() { return callTestStatus(); },
 	testReport: function() { return callTestReport(); },
@@ -289,22 +357,53 @@ return baseclass.extend({
 	apply: function(reason) { return callApply(reason); },
 	rollback: function() { return callRollback(); },
 	setToggle: function(key, value) { return callSetToggle(key, value); },
-	listUpdate: function(name, action, entries) { return callListUpdate(name, action, entries); },
+	listUpdate: function(name, action, entries, revision, apply) {
+		return withPayload(entries, false, function(data, id, n, sum) {
+			return callListUpdate(name, action, data, revision || '', id, n, sum, apply ? 1 : 0);
+		});
+	},
 	deviceAction: function(action, target) { return callDeviceAction(action, target); },
-	importBat: function(content, mode, id, name) { return callImportBat(content, mode, id, name); },
+	importBat: function(content, mode, id, name) {
+		return withPayload(content, false, function(data, token, n, sum) {
+			return callImportBat(data, mode, id, name, token, n, sum);
+		});
+	},
 	hookTest: function(reason) { return callHookTest(reason); },
 	watchdogSet: function(enabled, interval) { return callWatchdogSet(enabled, interval); },
 	fixFw4Offload: function() { return callFixFw4Offload(); },
-	customProfileSet: function(content, validate_only) { return callCustomProfileSet(content, validate_only); },
+	customProfileSet: function(content, validate_only) {
+		return withPayload(content, false, function(data, id, n, sum) {
+			return callCustomProfileSet(data, validate_only, id, n, sum);
+		});
+	},
 	fakeUpload: function(name, data_b64) { return callFakeUpload(name, data_b64); },
 	debugTemp: function(enabled, minutes) { return callDebugTemp(enabled, minutes); },
-	backupRestore: function(data_b64) { return callBackupRestore(data_b64); },
+	backupRestore: function(data_b64) { return withPayload(data_b64, true, callBackupRestore); },
 	testStart: function(mode, targets, timeout) { return callTestStart(mode, targets, timeout); },
 	testStop: function() { return callTestStop(); },
 	updatePresets: function(url) { return callUpdatePresets(url); },
 
-	/* UCI */
-	uciCommit: function(config) { return callUciCommit(config); },
+	strategyApply: function(changes) {
+		var values = strategyKeys.map(function(k) { return String(changes[k] || ''); });
+		return withPayload(changes.custom_profile || '', false, function(data, id, n, sum) {
+			return callStrategyApply.apply(null, values.concat([data, id, sum, n]));
+		});
+	},
+	networkApply: function(values) { return callNetworkApply.apply(null, values); },
+	confirmOffload: function() {
+		return window.confirm(_('Disable software flow offloading for the entire router, reload the firewall and set Zapret2 to hardware mode? This may interrupt connections and reduce throughput.'));
+	},
+
+	updateMessage: function(res) {
+		switch (res && res.state) {
+		case 'applied': return _('Presets updated and applied.');
+		case 'deferred': return _('Presets installed. Changes take effect on the next start.');
+		case 'unchanged': return _('Presets are up to date.');
+		case 'rolled_back': return _('Update failed. Previous presets restored.');
+		case 'restore_failed': return _('Update failed. Recovery could not be verified.');
+		default: return this.extractError(res);
+		}
+	},
 
 	/* Stylesheet loader */
 	loadCss: function() {
@@ -498,6 +597,7 @@ return baseclass.extend({
 				description: _('fw4 software flow offloading bypasses NFQUEUE and breaks DPI circumvention. Disable software offloading and use hardware offload mode instead.'),
 				action: 'fix_fw4_offload'
 			};
+		case 'nfqws2_not_running':
 		case 'nfqws2_down':
 			return {
 				severity: 'err',
@@ -505,6 +605,7 @@ return baseclass.extend({
 				description: _('The zapret2 packet processor is stopped or crashed. Start or restart the service and inspect logs if it fails again.'),
 				action: 'restart'
 			};
+		case 'nft_table_missing':
 		case 'nft_missing':
 			return {
 				severity: 'err',
@@ -545,9 +646,24 @@ return baseclass.extend({
 		case 'nfqueue_missing':
 			return {
 				severity: 'err',
-				title: _('kmod-nft-queue kernel module missing'),
-				description: _('The kernel NFQUEUE module for nftables is not installed or failed to load. Install kmod-nft-queue and restart.'),
-				action: null
+				title: _('NFQUEUE is not registered'),
+				description: _('Check the running process and queue number.'),
+				action: 'diagnostics'
+			};
+		case 'nft_rules_missing':
+			return {
+				severity: 'err',
+				title: _('Missing queue rules'),
+				description: _('Check WAN detection and the active TCP and UDP ports.'),
+				action: 'diagnostics'
+			};
+		case 'nfqueue_unavailable':
+		case 'nft_unavailable':
+			return {
+				severity: 'warn',
+				title: _('Queue diagnostics unavailable'),
+				description: _('Check Diagnostics for additional details.'),
+				action: 'diagnostics'
 			};
 		case 'presets_outdated':
 			return {
@@ -571,6 +687,8 @@ return baseclass.extend({
 			return _('Unknown error');
 		if (typeof res === 'string')
 			return res || _('Unknown error');
+		if (res.code === 3 && res.rolled_back === false)
+			return _('Recovery could not be verified.') + ' ' + (res.output || res.error || '');
 		return res.error || res.output || res.message || _('Unknown error');
 	},
 

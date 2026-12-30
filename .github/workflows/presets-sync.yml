@@ -14,6 +14,8 @@ on:
 permissions:
   contents: write
   issues: write
+  pages: write
+  id-token: write
 
 concurrency:
   group: presets-sync
@@ -22,6 +24,8 @@ concurrency:
 jobs:
   sync-presets:
     runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.check.outputs.skip }}
 
     steps:
       - name: Checkout repository
@@ -42,9 +46,11 @@ jobs:
           FULL_SHA="$(git -C "$FLOWSEAL_DIR" rev-parse HEAD)"
           SHORT_SHA="$(git -C "$FLOWSEAL_DIR" rev-parse --short=12 HEAD)"
           echo "Flowseal HEAD: ${FULL_SHA} (${SHORT_SHA})"
-          echo "dir=$FLOWSEAL_DIR" >> "$GITHUB_OUTPUT"
-          echo "commit=${FULL_SHA}" >> "$GITHUB_OUTPUT"
-          echo "short_commit=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          {
+            echo "dir=$FLOWSEAL_DIR"
+            echo "commit=${FULL_SHA}"
+            echo "short_commit=${SHORT_SHA}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Compare against published presets-latest manifest
         id: check
@@ -64,11 +70,13 @@ jobs:
           from pathlib import Path
 
           data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-          print((data.get("upstream_commit") or "").strip())
+          if isinstance(data.get("required_lua_sha256"), dict):
+              print((data.get("upstream_commit") or "").strip())
           PY
             )"
             echo "Published upstream_commit: ${CURRENT_COMMIT:-<empty>}"
-            if [ -n "$CURRENT_COMMIT" ] && [[ "$FLOWSEAL_COMMIT" == "$CURRENT_COMMIT"* ]]; then
+            if [ -n "$CURRENT_COMMIT" ] && [[ "$FLOWSEAL_COMMIT" == "$CURRENT_COMMIT"* ]] &&
+                [ "$(gh release view presets-latest --json isPrerelease --jq .isPrerelease)" = true ]; then
               echo "Flowseal presets are already up to date at ${CURRENT_COMMIT}."
               if [ "$INPUT_FORCE" != "true" ]; then
                 echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -109,12 +117,16 @@ jobs:
           print(tag)
           PY
           )"
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
           echo "Using zapret2 release tag: ${TAG}"
 
           BASE_URL="https://github.com/bol-van/zapret2/releases/download/${TAG}"
           TARBALL="zapret2-${TAG}-openwrt-embedded.tar.gz"
           curl -fSL --retry 3 -o "$WORKDIR/$TARBALL" "${BASE_URL}/${TARBALL}"
           curl -fSL --retry 3 -o "$WORKDIR/sha256sum.txt" "${BASE_URL}/sha256sum.txt"
+          if [ "$TAG" = v1.0.9 ]; then
+            echo "7a4e11eba9ba0927581db591b5055e56bbca8376f43e7bd2b6a9fa696b753be0  $WORKDIR/$TARBALL" | sha256sum -c -
+          fi
 
           tar -tzf "$WORKDIR/$TARBALL" > "$WORKDIR/tar_list.txt"
           NFQWS_MEMBER="$(grep -E '(^|/)binaries/linux-x86_64/nfqws2$' "$WORKDIR/tar_list.txt" | head -n1 || true)"
@@ -167,12 +179,12 @@ jobs:
             echo "=== convert.py ==="
             python tools/flowseal-converter/convert.py \
               --input "$FLOWSEAL_DIR" \
-              --output "$BUNDLE_DIR"
-            echo "=== validate_dryrun.py ==="
+              --output "$BUNDLE_DIR" &&
+            echo "=== validate_dryrun.py ===" &&
             python tools/flowseal-converter/validate_dryrun.py \
               --bundle "$BUNDLE_DIR" \
               --nfqws2 "$NFQWS2_BIN" \
-              --zapret2-lua "$LUA_DIR"
+              --zapret2-lua "$LUA_DIR" --full-matrix
           } > "$LOG_FILE" 2>&1 || {
             cat "$LOG_FILE"
             exit 1
@@ -239,10 +251,15 @@ jobs:
           NOTES="Rolling validated Flowseal presets bundle (upstream commit ${FLOWSEAL_COMMIT})."
           if gh release view presets-latest >/dev/null 2>&1; then
             gh release upload presets-latest presets_out/* --clobber
-            gh release edit presets-latest --notes "$NOTES" --prerelease=false
+            gh release edit presets-latest --notes "$NOTES" --prerelease --latest=false
           else
             gh release create presets-latest presets_out/* \
               --title "Presets Latest" \
               --notes "$NOTES" \
-              --prerelease=false
+              --prerelease --latest=false
           fi
+
+  deploy-pages:
+    needs: sync-presets
+    if: needs.sync-presets.outputs.skip != 'true'
+    uses: ./.github/workflows/docs.yml

@@ -554,11 +554,12 @@ z2_nft_table_exists() {
 }
 
 z2_nft_packets_counters() {
-	nft list chain inet "${Z2_NFT_TABLE:-zapret2_wrt}" postnat 2>/dev/null | awk '
+	_z2_counters="$(nft list chain inet "${Z2_NFT_TABLE:-zapret2_wrt}" postnat 2>/dev/null)" || return 1
+	printf '%s\n' "$_z2_counters" | awk '
 		/z2_tcp_out/ {
 			for (i = 1; i < NF; i++) {
-				if ($i == "packets" && $(i + 1) ~ /^[0-9]+$/) {
-					tcp += $(i + 1)
+				if (i > 1 && $(i - 1) == "counter" && $i == "packets" && $(i + 1) ~ /^[0-9]+$/) {
+					has_tcp = 1; tcp += $(i + 1)
 					break
 				}
 			}
@@ -566,14 +567,14 @@ z2_nft_packets_counters() {
 		}
 		/z2_udp_out/ {
 			for (i = 1; i < NF; i++) {
-				if ($i == "packets" && $(i + 1) ~ /^[0-9]+$/) {
-					udp += $(i + 1)
+				if (i > 1 && $(i - 1) == "counter" && $i == "packets" && $(i + 1) ~ /^[0-9]+$/) {
+					has_udp = 1; udp += $(i + 1)
 					break
 				}
 			}
 		}
 		END {
-			printf "%.0f %.0f\n", tcp + 0, udp + 0
+			printf "%s %s\n", (has_tcp ? sprintf("%.0f",tcp) : "-"), (has_udp ? sprintf("%.0f",udp) : "-")
 		}
 	'
 }

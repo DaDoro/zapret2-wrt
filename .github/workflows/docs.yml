@@ -9,6 +9,7 @@ on:
       - "mkdocs.yml"
       - ".github/workflows/docs.yml"
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -35,69 +36,46 @@ jobs:
       - name: Build docs
         run: mkdocs build --strict
 
-      # Best-effort restore of presets bundle/manifest from GitHub Releases so
-      # docs-only deploys keep /presets/ populated when releases exist.
-      # Note: full unified Pages deploys including apk/, ipk/, presets/, and
-      # feeds.html are built and published by .github/workflows/upstream-sync.yml.
-      - name: Restore presets assets from latest release (best-effort)
+      - name: Require complete release assets before replacing Pages
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          mkdir -p site/presets
-          if gh release view presets-latest >/dev/null 2>&1; then
-            gh release download presets-latest \
-              --pattern 'presets-bundle.tar.gz' \
-              --pattern 'manifest.json' \
-              --pattern 'SHA256SUMS' \
-              --dir site/presets \
-              --clobber || true
-          elif TAG="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq '.tag_name' 2>/dev/null || true)" && [ -n "$TAG" ]; then
-            gh release download "$TAG" \
-              --pattern 'presets-bundle.tar.gz' \
-              --pattern 'manifest.json' \
-              --pattern 'SHA256SUMS' \
-              --dir site/presets \
-              --clobber || true
-          else
-            echo "No release found yet; skipping site/presets population."
-          fi
-          rmdir site/presets 2>/dev/null || true
-
-      - name: Preserve APK/IPK feeds from live GitHub Pages (best-effort)
-        run: |
-          set -euo pipefail
-          OWNER_LC="$(printf '%s' "${GITHUB_REPOSITORY%%/*}" | tr '[:upper:]' '[:lower:]')"
-          REPO_NAME="${GITHUB_REPOSITORY#*/}"
-          PAGES_BASE="https://${OWNER_LC}.github.io/${REPO_NAME}"
-          MANIFEST="$(mktemp)"
-          trap 'rm -f "$MANIFEST"' EXIT
-
-          if ! curl -fsSL "${PAGES_BASE}/pages-feeds.txt" -o "$MANIFEST"; then
-            echo "pages-feeds.txt not found on ${PAGES_BASE}; skipping APK/IPK feed preservation."
-            exit 0
-          fi
-
-          count=0
-          while IFS= read -r rel || [ -n "$rel" ]; do
-            [ -n "$rel" ] || continue
-            case "$rel" in
-              *..*)
-                echo "WARNING: skipping unsafe path in pages-feeds.txt: $rel" >&2
-                continue
-                ;;
-            esac
-            if [[ ! "$rel" =~ ^(apk|ipk)/[A-Za-z0-9._/-]+$ ]] && [ "$rel" != "feeds.html" ]; then
-              echo "WARNING: skipping unexpected path in pages-feeds.txt: $rel" >&2
-              continue
-            fi
-            mkdir -p "site/$(dirname "$rel")"
-            curl -fsSL "${PAGES_BASE}/${rel}" -o "site/${rel}"
-            count=$((count + 1))
-          done < "$MANIFEST"
-
-          cp "$MANIFEST" site/pages-feeds.txt
-          echo "Preserved ${count} feed file(s) from ${PAGES_BASE}."
+          # Choose the highest stable package version, independent of the
+          # "latest" flag, preset updates or a rebuild of an older tag.
+          gh release list --exclude-drafts --exclude-pre-releases --limit 1000 \
+            --json tagName --jq '.[].tagName' > "$RUNNER_TEMP/tags"
+          tag="$(grep -E '^v[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+$' "$RUNNER_TEMP/tags" | sort -V | tail -1)"
+          test -n "$tag"
+          gh release download "$tag" -p pages-feeds.tar.gz -p SHA256SUMS -D "$RUNNER_TEMP/release"
+          (
+            cd "$RUNNER_TEMP/release"
+            awk '$2=="pages-feeds.tar.gz"{print; n++} END{exit n!=1}' SHA256SUMS | sha256sum -c -
+          )
+          python -m tarfile --filter data -e "$RUNNER_TEMP/release/pages-feeds.tar.gz" site
+          (
+            cd site
+            sha256sum -c pages-feeds.sha256
+            test -s feeds.html && test -s apk/zapret2-wrt.rsa.pub && test -s ipk/zapret2-wrt.pub || exit 1
+            for arch in mipsel_24kc mips_24kc aarch64_cortex-a53 aarch64_cortex-a72 \
+                     aarch64_cortex-a76 aarch64_generic arm_cortex-a7 arm_cortex-a9 \
+                     arm_cortex-a15_neon-vfpv4 x86_64 riscv64_generic noarch; do
+              ipk_arch="${arch/noarch/all}"
+              test -s "apk/$arch/packages.adb"
+              test -s "apk/$arch/"*.apk
+              test -s "ipk/$ipk_arch/Packages.gz"
+              test -s "ipk/$ipk_arch/Packages.sig"
+              test -s "ipk/$ipk_arch/"*.ipk
+            done
+            { find apk ipk -type f; echo feeds.html; } | LC_ALL=C sort >pages-feeds.txt
+          )
+          gh release download presets-latest -p presets-bundle.tar.gz -p manifest.json -p SHA256SUMS -D site/presets
+          (
+            cd site/presets
+            awk '$2=="manifest.json" || $2=="presets-bundle.tar.gz"{print; seen[$2]++}
+                 END{exit seen["manifest.json"]!=1 || seen["presets-bundle.tar.gz"]!=1}' SHA256SUMS | sha256sum -c -
+            tar -xOzf presets-bundle.tar.gz manifest.json | cmp - manifest.json
+          )
 
       - uses: actions/configure-pages@v5
 

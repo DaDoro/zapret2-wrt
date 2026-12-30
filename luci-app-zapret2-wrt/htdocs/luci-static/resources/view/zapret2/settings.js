@@ -12,11 +12,12 @@ return view.extend({
 
 	load: function() {
 		return Promise.all([
-			uci.load('zapret2').catch(function() {}),
+			uci.load('zapret2'),
 			L.resolveDefault(api.status(), {}),
 			L.resolveDefault(api.hooksList(), {}),
 			L.resolveDefault(api.watchdogStatus(), {}),
-			L.resolveDefault(api.logs(100), {})
+			L.resolveDefault(api.logs(100), {}),
+			L.resolveDefault(api.canBackup(), false)
 		]);
 	},
 
@@ -77,10 +78,10 @@ return view.extend({
 			} catch (e) {
 				/* ignore */
 			}
-			return uci.load('zapret2').catch(function() {});
+			return uci.load('zapret2');
 		}
 
-		function refreshStatusAndState() {
+		function refreshStatusAndState(sent, all) {
 			return Promise.all([
 				refreshUci(),
 				L.resolveDefault(api.status(), null)
@@ -90,6 +91,19 @@ return view.extend({
 				updateConflictBanner();
 				updateStatusJsonPreview();
 				updateDebugBadge();
+				if (all || sent)
+					populateNetwork(sent);
+				if (all) {
+					updRepoInput.value = uciGetOpt('updates', 'presets_repo', 'DaDoro/zapret2-wrt');
+					updAutoCheck.checked = uciGetOpt('updates', 'auto_update_lists', '0') === '1';
+					updIntervalInput.value = uciGetOpt('updates', 'auto_update_interval', '24');
+					verPresetsBadge.textContent = _('Presets: %s').format((currentStatus.versions || {}).presets || '—');
+					return Promise.all([reloadHooks(), reloadWatchdog()]);
+				}
+			}).catch(function(err) {
+				netSaveBtn.disabled = true;
+				isReadonly = true;
+				api.notifyError(_('Could not reload settings. Reload this page before saving.') + ' ' + api.extractError(err));
 			});
 		}
 
@@ -137,6 +151,7 @@ return view.extend({
 		}
 
 		var flowoffloadSelect = E('select', {
+			'id': 'z2-flowoffloadSelect',
 			'class': 'cbi-input-select',
 			'disabled': isReadonly ? 'disabled' : null
 		}, [
@@ -145,93 +160,118 @@ return view.extend({
 			E('option', { 'value': 'none' }, _('None')),
 			E('option', { 'value': 'donttouch' }, _('Do not touch'))
 		]);
-		flowoffloadSelect.value = uciGetOpt('network', 'flowoffload', 'hardware');
-
-		var autoPortsCheck = E('input', {
-			'type': 'checkbox',
-			'disabled': isReadonly ? 'disabled' : null
-		});
-		autoPortsCheck.checked = uciGetOpt('network', 'auto_ports', '1') === '1';
 
 		var extraTcpInput = E('input', {
+			'id': 'z2-extraTcpInput',
 			'type': 'text',
 			'class': 'cbi-input-text z2-mono',
 			'placeholder': _('e.g. 8443,2053'),
 			'disabled': isReadonly ? 'disabled' : null
 		});
-		extraTcpInput.value = uciGetOpt('network', 'extra_ports_tcp', '');
 
 		var extraUdpInput = E('input', {
+			'id': 'z2-extraUdpInput',
 			'type': 'text',
 			'class': 'cbi-input-text z2-mono',
 			'placeholder': _('e.g. 50000-50100'),
 			'disabled': isReadonly ? 'disabled' : null
 		});
-		extraUdpInput.value = uciGetOpt('network', 'extra_ports_udp', '');
 
 		var pktOutTcpInput = E('input', {
+			'id': 'z2-pktOutTcpInput',
 			'type': 'number',
 			'class': 'cbi-input-text',
 			'min': '0',
 			'step': '1',
 			'disabled': isReadonly ? 'disabled' : null
 		});
-		pktOutTcpInput.value = uciGetOpt('network', 'pkt_out_tcp', '20');
 
 		var pktInTcpInput = E('input', {
+			'id': 'z2-pktInTcpInput',
 			'type': 'number',
 			'class': 'cbi-input-text',
 			'min': '0',
 			'step': '1',
 			'disabled': isReadonly ? 'disabled' : null
 		});
-		pktInTcpInput.value = uciGetOpt('network', 'pkt_in_tcp', '10');
 
 		var pktOutUdpInput = E('input', {
+			'id': 'z2-pktOutUdpInput',
 			'type': 'number',
 			'class': 'cbi-input-text',
 			'min': '0',
 			'step': '1',
 			'disabled': isReadonly ? 'disabled' : null
 		});
-		pktOutUdpInput.value = uciGetOpt('network', 'pkt_out_udp', '5');
 
 		var pktInUdpInput = E('input', {
+			'id': 'z2-pktInUdpInput',
 			'type': 'number',
 			'class': 'cbi-input-text',
 			'min': '0',
 			'step': '1',
 			'disabled': isReadonly ? 'disabled' : null
 		});
-		pktInUdpInput.value = uciGetOpt('network', 'pkt_in_udp', '3');
 
 		var disableIpv6Check = E('input', {
 			'type': 'checkbox',
 			'disabled': isReadonly ? 'disabled' : null
 		});
-		disableIpv6Check.checked = uciGetOpt('network', 'disable_ipv6', '0') === '1';
 
 		var filterTtlCheck = E('input', {
 			'type': 'checkbox',
 			'disabled': isReadonly ? 'disabled' : null
 		});
-		filterTtlCheck.checked = uciGetOpt('network', 'filter_ttl_expired_icmp', '1') === '1';
 
 		var lanIfacesInput = E('input', {
+			'id': 'z2-lanIfacesInput',
 			'type': 'text',
 			'class': 'cbi-input-text z2-mono',
 			'placeholder': _('lan'),
 			'disabled': isReadonly ? 'disabled' : null
 		});
-		lanIfacesInput.value = uciGetListText('network', 'lan_ifaces', 'lan');
 
 		var wanIfacesInput = E('input', {
+			'id': 'z2-wanIfacesInput',
 			'type': 'text',
 			'class': 'cbi-input-text z2-mono',
 			'placeholder': _('Empty = auto-detect'),
 			'disabled': isReadonly ? 'disabled' : null
 		});
-		wanIfacesInput.value = uciGetListText('network', 'wan_ifaces', '');
+
+		var networkFields = [flowoffloadSelect, extraTcpInput, extraUdpInput, pktOutTcpInput, pktInTcpInput, pktOutUdpInput, pktInUdpInput, disableIpv6Check, filterTtlCheck, lanIfacesInput, wanIfacesInput];
+
+		function captureNetwork() {
+			return networkFields.map(function(el) {
+				return el.type === 'checkbox' ? el.checked : el.value;
+			});
+		}
+
+		function populateNetwork(sent) {
+			var current = captureNetwork();
+			var values = [
+				uciGetOpt('network', 'flowoffload', 'hardware'),
+				uciGetOpt('network', 'extra_ports_tcp', ''),
+				uciGetOpt('network', 'extra_ports_udp', ''),
+				uciGetOpt('network', 'pkt_out_tcp', '20'),
+				uciGetOpt('network', 'pkt_in_tcp', '10'),
+				uciGetOpt('network', 'pkt_out_udp', '5'),
+				uciGetOpt('network', 'pkt_in_udp', '3'),
+				uciGetOpt('network', 'disable_ipv6', '0') === '1',
+				uciGetOpt('network', 'filter_ttl_expired_icmp', '1') === '1',
+				uciGetListText('network', 'lan_ifaces', 'lan'),
+				uciGetListText('network', 'wan_ifaces', '')
+			];
+			networkFields.forEach(function(el, index) {
+				if (sent && current[index] !== sent[index])
+					return;
+				if (el.type === 'checkbox')
+					el.checked = values[index];
+				else
+					el.value = values[index];
+			});
+		}
+		populateNetwork();
 
 		var netResultBox = E('div', { 'class': 'z2-hidden' });
 		var netSaveBtn = E('button', {
@@ -246,7 +286,7 @@ return view.extend({
 		}
 
 		fixOffloadBtn.addEventListener('click', function() {
-			if (isReadonly)
+			if (isReadonly || !api.confirmOffload())
 				return;
 			fixOffloadBtn.disabled = true;
 			fixOffloadBtn.textContent = _('Fixing...');
@@ -259,21 +299,10 @@ return view.extend({
 					api.notifyError(_('Failed to fix fw4 offload conflict: %s').format(errMsg));
 					return null;
 				}
-				return api.apply('fix_fw4_offload').then(function(ap) {
-					ap = ap || {};
-					if (ap.ok) {
-						api.notifySuccess(_('fw4 offload conflict fixed and applied.'));
-						showNetResult('ok', _('fw4 offload conflict fixed and applied.'));
-					} else if (ap.rolled_back) {
-						api.notifyWarning(_('Offload updated, but apply failed and was rolled back: %s').format(api.extractError(ap)));
-						showNetResult('err', _('Offload updated, but apply failed and was rolled back: %s').format(api.extractError(ap)));
-					} else {
-						api.notifyError(_('Offload updated, but apply failed: %s').format(api.extractError(ap)));
-						showNetResult('err', _('Offload updated, but apply failed: %s').format(api.extractError(ap)));
-					}
-					return refreshStatusAndState().then(function() {
-						flowoffloadSelect.value = uciGetOpt('network', 'flowoffload', 'hardware');
-					});
+				api.notifySuccess(_('fw4 offload conflict fixed and applied.'));
+				showNetResult('ok', _('fw4 offload conflict fixed and applied.'));
+				return refreshStatusAndState().then(function() {
+					flowoffloadSelect.value = uciGetOpt('network', 'flowoffload', 'hardware');
 				});
 			}, function(err) {
 				var msg = err && err.message ? err.message : String(err);
@@ -315,57 +344,27 @@ return view.extend({
 			netSaveBtn.disabled = true;
 			netSaveBtn.textContent = _('Applying...');
 
-			try {
-				if (!uci.get('zapret2', 'network'))
-					uci.add('zapret2', 'network', 'network');
-
-				uci.set('zapret2', 'network', 'flowoffload', flowoffloadSelect.value);
-				uci.set('zapret2', 'network', 'auto_ports', autoPortsCheck.checked ? '1' : '0');
-				uci.set('zapret2', 'network', 'extra_ports_tcp', (extraTcpInput.value || '').trim());
-				uci.set('zapret2', 'network', 'extra_ports_udp', (extraUdpInput.value || '').trim());
-				uci.set('zapret2', 'network', 'pkt_out_tcp', String(pktFields[0].val));
-				uci.set('zapret2', 'network', 'pkt_in_tcp', String(pktFields[1].val));
-				uci.set('zapret2', 'network', 'pkt_out_udp', String(pktFields[2].val));
-				uci.set('zapret2', 'network', 'pkt_in_udp', String(pktFields[3].val));
-				uci.set('zapret2', 'network', 'disable_ipv6', disableIpv6Check.checked ? '1' : '0');
-				uci.set('zapret2', 'network', 'filter_ttl_expired_icmp', filterTtlCheck.checked ? '1' : '0');
-
-				if (lanList.length > 0)
-					uci.set('zapret2', 'network', 'lan_ifaces', lanList);
-				else
-					uci.unset('zapret2', 'network', 'lan_ifaces');
-
-				if (wanList.length > 0)
-					uci.set('zapret2', 'network', 'wan_ifaces', wanList);
-				else
-					uci.unset('zapret2', 'network', 'wan_ifaces');
-			} catch (e) {
-				netSaveBtn.disabled = isReadonly;
-				netSaveBtn.textContent = _('Save & Apply');
-				showNetResult('err', _('Failed to stage UCI changes: %s').format(e && e.message ? e.message : String(e)));
-				api.notifyError(_('Failed to stage UCI changes: %s').format(e && e.message ? e.message : String(e)));
-				return;
-			}
-
-			uci.save().then(function() {
-				return api.uciCommit('zapret2');
-			}).then(function() {
-				return api.apply('settings');
-			}).then(function(ap) {
+			var sent = captureNetwork();
+			api.networkApply([
+				flowoffloadSelect.value, extraTcpInput.value.trim(), extraUdpInput.value.trim(),
+				String(pktFields[0].val), String(pktFields[1].val), String(pktFields[2].val), String(pktFields[3].val),
+				disableIpv6Check.checked ? '1' : '0', filterTtlCheck.checked ? '1' : '0',
+				lanList.join(' '), wanList.join(' ')
+			]).then(function(ap) {
 				ap = ap || {};
 				if (ap.ok) {
 					showNetResult('ok', _('Network settings saved and applied.'));
 					api.notifySuccess(_('Network settings saved and applied.'));
 				} else if (ap.rolled_back) {
-					var rbMsg = _('Settings committed, but apply failed and was rolled back: %s').format(api.extractError(ap));
+					var rbMsg = _('Network settings rolled back: %s').format(api.extractError(ap));
 					showNetResult('err', rbMsg);
 					api.notifyWarning(rbMsg);
 				} else {
-					var erMsg = _('Settings committed, but apply failed: %s').format(api.extractError(ap));
+					var erMsg = _('Could not apply network settings: %s').format(api.extractError(ap));
 					showNetResult('err', erMsg);
 					api.notifyError(erMsg);
 				}
-				return refreshStatusAndState();
+				return refreshStatusAndState(ap.ok || ap.rolled_back ? sent : null);
 			}, function(err) {
 				var msg = err && err.message ? err.message : String(err);
 				showNetResult('err', _('Failed to save network settings: %s').format(msg));
@@ -391,54 +390,50 @@ return view.extend({
 				E('div', { 'class': 'z2-stack' }, [
 					E('div', { 'class': 'z2-toggle-grid' }, [
 						E('div', { 'class': 'z2-field' }, [
-							E('label', { 'class': 'z2-field-label' }, _('Flow Offload')),
+							E('label', { 'for': 'z2-flowoffloadSelect', 'class': 'z2-field-label' }, _('Flow Offload')),
 							flowoffloadSelect,
-							E('span', { 'class': 'z2-field-hint' }, _('Use Hardware mode on routers with fw4 offload enabled.'))
+							E('span', { 'class': 'z2-field-hint' }, _('Preset ports are always included. Global fw4 software offloading can bypass the queue.'))
 						]),
 						E('div', { 'class': 'z2-field' }, [
-							E('label', { 'class': 'z2-field-label' }, _('LAN interfaces')),
+							E('label', { 'for': 'z2-lanIfacesInput', 'class': 'z2-field-label' }, _('LAN interfaces')),
 							lanIfacesInput,
 							E('span', { 'class': 'z2-field-hint' }, _('Space or comma separated list, e.g. lan.'))
 						]),
 						E('div', { 'class': 'z2-field' }, [
-							E('label', { 'class': 'z2-field-label' }, _('WAN interfaces')),
+							E('label', { 'for': 'z2-wanIfacesInput', 'class': 'z2-field-label' }, _('WAN interfaces')),
 							wanIfacesInput,
 							E('span', { 'class': 'z2-field-hint' }, _('Leave empty to auto-detect uplink interfaces.'))
 						]),
 						E('div', { 'class': 'z2-field' }, [
-							E('label', { 'class': 'z2-field-label' }, _('Extra TCP ports')),
+							E('label', { 'for': 'z2-extraTcpInput', 'class': 'z2-field-label' }, _('Extra TCP ports')),
 							extraTcpInput,
 							E('span', { 'class': 'z2-field-hint' }, _('Additional TCP ports or ranges (e.g. 8443,2053).'))
 						]),
 						E('div', { 'class': 'z2-field' }, [
-							E('label', { 'class': 'z2-field-label' }, _('Extra UDP ports')),
+							E('label', { 'for': 'z2-extraUdpInput', 'class': 'z2-field-label' }, _('Extra UDP ports')),
 							extraUdpInput,
 							E('span', { 'class': 'z2-field-hint' }, _('Additional UDP ports or ranges (e.g. 50000-50100).'))
 						])
 					]),
 					E('div', { 'class': 'z2-toggle-grid' }, [
 						E('div', { 'class': 'z2-field' }, [
-							E('label', { 'class': 'z2-field-label' }, _('TCP packets out (pkt_out_tcp)')),
+							E('label', { 'for': 'z2-pktOutTcpInput', 'class': 'z2-field-label' }, _('TCP packets out (pkt_out_tcp)')),
 							pktOutTcpInput
 						]),
 						E('div', { 'class': 'z2-field' }, [
-							E('label', { 'class': 'z2-field-label' }, _('TCP packets in (pkt_in_tcp)')),
+							E('label', { 'for': 'z2-pktInTcpInput', 'class': 'z2-field-label' }, _('TCP packets in (pkt_in_tcp)')),
 							pktInTcpInput
 						]),
 						E('div', { 'class': 'z2-field' }, [
-							E('label', { 'class': 'z2-field-label' }, _('UDP packets out (pkt_out_udp)')),
+							E('label', { 'for': 'z2-pktOutUdpInput', 'class': 'z2-field-label' }, _('UDP packets out (pkt_out_udp)')),
 							pktOutUdpInput
 						]),
 						E('div', { 'class': 'z2-field' }, [
-							E('label', { 'class': 'z2-field-label' }, _('UDP packets in (pkt_in_udp)')),
+							E('label', { 'for': 'z2-pktInUdpInput', 'class': 'z2-field-label' }, _('UDP packets in (pkt_in_udp)')),
 							pktInUdpInput
 						])
 					]),
 					E('div', { 'class': 'z2-toggle-grid' }, [
-						E('label', { 'class': 'z2-check-row' }, [
-							autoPortsCheck,
-							E('span', {}, _('Auto-sync ports from preset'))
-						]),
 						E('label', { 'class': 'z2-check-row' }, [
 							disableIpv6Check,
 							E('span', {}, _('Disable IPv6'))
@@ -731,6 +726,7 @@ return view.extend({
 			: (uciGetOpt('hooks', 'watchdog', '0') === '1');
 
 		var wdIntervalInput = E('input', {
+			'id': 'z2-wdIntervalInput',
 			'type': 'number',
 			'class': 'cbi-input-text',
 			'min': '1',
@@ -835,7 +831,7 @@ return view.extend({
 						E('span', {}, _('Enable cron watchdog'))
 					]),
 					E('div', { 'class': 'z2-field' }, [
-						E('label', { 'class': 'z2-field-label' }, _('Interval (minutes, 1–60)')),
+						E('label', { 'for': 'z2-wdIntervalInput', 'class': 'z2-field-label' }, _('Interval (minutes, 1–60)')),
 						wdIntervalInput
 					])
 				]),
@@ -1032,14 +1028,14 @@ return view.extend({
 			'type': 'button',
 			'class': 'btn cbi-button cbi-button-negative',
 			'disabled': isReadonly ? 'disabled' : null
-		}, _('Rollback to last-good'));
+		}, _('Restore previous configuration'));
 		var rollbackResult = E('div', { 'class': 'z2-hidden' });
 
 		rollbackBtn.addEventListener('click', function() {
 			if (isReadonly)
 				return;
-			ui.showModal(_('Rollback to last-good'), [
-				E('p', {}, _('Restore the last-known-good configuration snapshot and restart zapret2? Current unsaved changes will be overwritten.')),
+			ui.showModal(_('Restore previous configuration'), [
+				E('p', {}, _('Restore the previous verified configuration and restart Zapret2? This discards unsaved settings on this page.')),
 				E('div', { 'class': 'right z2-btn-row', 'style': 'justify-content:flex-end' }, [
 					E('button', {
 						'type': 'button',
@@ -1065,8 +1061,8 @@ return view.extend({
 								var out = res.output ? String(res.output) : _('Rollback completed.');
 								rollbackResult.className = 'z2-inline-result is-ok';
 								rollbackResult.textContent = out;
-								api.notifySuccess(_('Rolled back to last-good snapshot.'));
-								return refreshStatusAndState();
+								api.notifySuccess(_('Rollback completed.'));
+								return refreshStatusAndState(null, true);
 							}, function(err) {
 								var msg = err && err.message ? err.message : String(err);
 								rollbackResult.className = 'z2-inline-result is-err';
@@ -1074,7 +1070,7 @@ return view.extend({
 								api.notifyError(_('Rollback failed: %s').format(msg));
 							}).finally(function() {
 								rollbackBtn.disabled = isReadonly;
-								rollbackBtn.textContent = _('Rollback to last-good');
+								rollbackBtn.textContent = _('Restore previous configuration');
 							});
 						}
 					}, _('Confirm Rollback'))
@@ -1087,7 +1083,7 @@ return view.extend({
 				E('div', {}, [
 					E('h3', { 'class': 'z2-card-title' }, _('Rollback')),
 					E('p', { 'class': 'z2-card-sub' },
-						_('Revert configuration and lists to the last-known-good snapshot created during the previous successful apply.'))
+						_('Restore the previous verified configuration, or the latest verified copy if there is only one.'))
 				])
 			]),
 			E('div', { 'class': 'z2-stack' }, [
@@ -1112,6 +1108,10 @@ return view.extend({
 					return;
 				}
 				var bytes = base64ToUint8Array(res.data_b64);
+				if (!bytes.length || res.size !== bytes.length) {
+					api.notifyError(_('Incomplete backup.'));
+					return;
+				}
 				var blob = new Blob([bytes], { type: 'application/gzip' });
 				var url = URL.createObjectURL(blob);
 				var a = document.createElement('a');
@@ -1131,6 +1131,7 @@ return view.extend({
 		});
 
 		var restoreInput = E('input', {
+			'id': 'z2-restoreInput',
 			'type': 'file',
 			'accept': '.gz,.tgz,.tar.gz',
 			'disabled': isReadonly ? 'disabled' : null
@@ -1160,7 +1161,7 @@ return view.extend({
 			}
 
 			ui.showModal(_('Restore Backup'), [
-				E('p', {}, _('Restore archive %s (%s)? Existing /etc/config/zapret2 and /etc/zapret2-wrt files will be overwritten and applied.').format(file.name, api.formatBytes(file.size))),
+				E('p', {}, _('Restore %s (%s)? This replaces /etc/config/zapret2 and /etc/zapret2-wrt, removes files absent from the archive and discards unsaved settings. Only restore trusted backups with executable hooks.').format(file.name, api.formatBytes(file.size))),
 				E('div', { 'class': 'right z2-btn-row', 'style': 'justify-content:flex-end' }, [
 					E('button', {
 						'type': 'button',
@@ -1208,12 +1209,12 @@ return view.extend({
 										]));
 										restoreInput.value = '';
 										api.notifySuccess(_('Backup restored and applied.'));
-										return refreshStatusAndState();
+										return refreshStatusAndState(null, true);
 									}
 									restoreResult.className = 'z2-inline-result is-err';
-									var detail = res.output || res.error || _('Unknown error');
-									var header = res.restored && !res.applied
-										? _('Archive extracted, but apply failed.')
+									var detail = api.extractError(res);
+									var header = res.rolled_back
+										? _('Changes rolled back')
 										: _('Backup restore failed.');
 									dom.content(restoreResult, E('div', { 'class': 'z2-stack' }, [
 										E('strong', {}, header),
@@ -1243,14 +1244,14 @@ return view.extend({
 				E('div', {}, [
 					E('h3', { 'class': 'z2-card-title' }, _('Backup & Restore')),
 					E('p', { 'class': 'z2-card-sub' },
-						_('Export or restore /etc/config/zapret2 and /etc/zapret2-wrt as a .tar.gz archive (max 256 KiB).'))
+						_('Confidential backup includes settings, lists, presets and hooks. Keep it private. Limits are 256 KiB compressed and 8 MiB expanded.'))
 				])
 			]),
 			E('div', { 'class': 'z2-stack' }, [
 				E('div', { 'class': 'z2-btn-row' }, [exportBtn]),
 				E('div', { 'class': 'z2-kv-item', 'style': 'border-bottom:none;flex-wrap:wrap;gap:.5rem' }, [
 					E('div', { 'class': 'z2-field' }, [
-						E('label', { 'class': 'z2-field-label' }, _('Restore from archive')),
+						E('label', { 'for': 'z2-restoreInput', 'class': 'z2-field-label' }, _('Restore from archive')),
 						restoreInput
 					]),
 					restoreBtn
@@ -1264,8 +1265,8 @@ return view.extend({
 			logsCard,
 			nftCard,
 			rollbackCard,
-			backupCard
-		]);
+			!isReadonly && data[5] === true ? backupCard : null
+		].filter(Boolean));
 
 		/* =========================================================
 		 * Tab 4: Updates
@@ -1276,6 +1277,7 @@ return view.extend({
 		var verPresetsBadge = E('span', { 'class': 'z2-badge info' }, _('Presets: %s').format(vers.presets || '—'));
 
 		var updRepoInput = E('input', {
+			'id': 'z2-updRepoInput',
 			'type': 'text',
 			'class': 'cbi-input-text z2-mono',
 			'placeholder': 'owner/repo or https://...',
@@ -1290,6 +1292,7 @@ return view.extend({
 		updAutoCheck.checked = uciGetOpt('updates', 'auto_update_lists', '0') === '1';
 
 		var updIntervalInput = E('input', {
+			'id': 'z2-updIntervalInput',
 			'type': 'number',
 			'class': 'cbi-input-text',
 			'min': '1',
@@ -1404,13 +1407,13 @@ return view.extend({
 					if (res.version)
 						verPresetsBadge.textContent = _('Presets: %s').format(res.version);
 					showUpdResult('ok', E('div', { 'class': 'z2-stack' }, [
-						E('strong', {}, _('Presets updated to %s (%d presets).').format(res.version || '—', Number(res.presets_count) || 0)),
+						E('strong', {}, api.updateMessage(res)),
 						res.sha256 ? E('span', { 'class': 'z2-mono z2-muted', 'style': 'word-break:break-all' }, 'SHA-256: ' + res.sha256) : null
 					].filter(Boolean)));
-					api.notifySuccess(_('Presets updated.'));
+					api.notifySuccess(api.updateMessage(res));
 					return refreshStatusAndState();
 				}
-				var header = res.rolled_back ? _('Update failed validation and was rolled back.') : _('Presets update failed.');
+				var header = api.updateMessage(res);
 				showUpdResult('err', E('div', { 'class': 'z2-stack' }, [
 					E('strong', {}, header),
 					E('pre', { 'class': 'z2-pre' }, String(res.output || api.extractError(res)))
@@ -1437,7 +1440,7 @@ return view.extend({
 				E('div', { 'class': 'z2-stack' }, [
 					E('div', { 'class': 'z2-preset-tags' }, [verPkgBadge, verNfqBadge, verPresetsBadge]),
 					E('div', { 'class': 'z2-field' }, [
-						E('label', { 'class': 'z2-field-label' }, _('Presets Repository or URL')),
+						E('label', { 'for': 'z2-updRepoInput', 'class': 'z2-field-label' }, _('Presets Repository or URL')),
 						updRepoInput
 					]),
 					E('div', { 'class': 'z2-toggle-grid' }, [
@@ -1446,7 +1449,7 @@ return view.extend({
 							E('span', {}, _('Auto-update presets'))
 						]),
 						E('div', { 'class': 'z2-field' }, [
-							E('label', { 'class': 'z2-field-label' }, _('Interval (hours)')),
+							E('label', { 'for': 'z2-updIntervalInput', 'class': 'z2-field-label' }, _('Interval (hours)')),
 							updIntervalInput
 						])
 					]),

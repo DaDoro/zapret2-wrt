@@ -315,7 +315,7 @@ def test_js_syntax_line_endings_and_no_innerhtml() -> None:
 
 
 def test_menu_acl_rpcd_and_api_parity() -> None:
-    """Menu paths, ACL read/write sets, rpcd list (34 methods), and api.js rpc.declare parity."""
+    """Menu paths, ACL read/write sets, rpcd list (37 methods), and api.js rpc.declare parity."""
     menu_data = json.loads(MENU_PATH.read_text(encoding="utf-8"))
     assert "admin/services/zapret2" in menu_data
     view_paths = {
@@ -341,7 +341,12 @@ def test_menu_acl_rpcd_and_api_parity() -> None:
 
     overlap = read_methods & write_methods
     assert not overlap, f"ACL methods duplicated in read and write: {sorted(overlap)}"
-    acl_methods = read_methods | write_methods
+    admin = acl_data["luci-app-zapret2-wrt-backup"]
+    assert "read" not in admin and "uci" not in app_acl["write"]
+    backup = set(admin["write"]["ubus"]["zapret2"])
+    assert backup == {"backup_export", "backup_restore"}
+    assert backup.isdisjoint(read_methods | write_methods)
+    acl_methods = read_methods | write_methods | backup
 
     mounts = {RPCD_PATH: ("/ro/rpcd-zapret2", "ro")}
     script = "\n".join(
@@ -357,7 +362,7 @@ def test_menu_acl_rpcd_and_api_parity() -> None:
 
     sec = _extract_sections(proc.stdout)
     rpcd_methods = set(json.loads(sec["RPCD_LIST"]).keys())
-    assert len(rpcd_methods) == 34, f"expected 34 rpcd methods, got {len(rpcd_methods)}: {sorted(rpcd_methods)}"
+    assert len(rpcd_methods) == 37, f"expected 37 rpcd methods, got {len(rpcd_methods)}: {sorted(rpcd_methods)}"
     assert rpcd_methods == acl_methods, (
         f"rpcd/ACL mismatch: missing_from_acl={sorted(rpcd_methods - acl_methods)}, "
         f"orphan_in_acl={sorted(acl_methods - rpcd_methods)}"
@@ -610,7 +615,8 @@ def test_rpcd_m4_debug_temp_and_backup_roundtrip_and_security() -> None:
         stub_ctl = (
             "#!/bin/sh\n"
             'printf "%s\\n" "$*" >> "$STUB_CALLS"\n'
-            "exit 0\n"
+            'if [ "$1" = restore-dir ]; then cp -a "$2/etc" "$Z2_RESTORE_ROOT/"; fi\n'
+            'exit "${STUB_RC:-0}"\n'
         )
         _write_lf(tmp_dir / "stub_ctl", stub_ctl)
 
@@ -638,6 +644,7 @@ def test_rpcd_m4_debug_temp_and_backup_roundtrip_and_security() -> None:
             _write_lf(tmp_dir / f"req_{key}.json", json.dumps(obj))
 
         mounts = {
+            LIB_DIR: ("/usr/share/zapret2-wrt/lib", "ro"),
             RPCD_PATH: ("/ro/rpcd-zapret2", "ro"),
             tmp_dir: ("/ro/tmp", "ro"),
         }
@@ -668,6 +675,7 @@ def test_rpcd_m4_debug_temp_and_backup_roundtrip_and_security() -> None:
                 # debug_temp enable 5
                 ': > "$STUB_CALLS"',
                 "call DEBUG_ON_5 debug_temp debug_on_5",
+                'test "$(cat "$Z2_RUN_DIR/debug_until")" -gt "$(date +%s)"',
                 'echo "@@PID_ON_5@@"',
                 'test -f "$Z2_RUN_DIR/debug_timer.pid" && cat "$Z2_RUN_DIR/debug_timer.pid" || echo MISSING',
                 'echo "@@CALLS_ON_5@@"',
@@ -684,6 +692,10 @@ def test_rpcd_m4_debug_temp_and_backup_roundtrip_and_security() -> None:
                 'test -e "$Z2_RUN_DIR/debug_timer.pid" && echo EXISTS || echo REMOVED',
                 'echo "@@CALLS_OFF@@"',
                 'cat "$STUB_CALLS"',
+                'test ! -e "$Z2_RUN_DIR/debug_until"',
+                'STUB_RC=1 call DEBUG_FAIL debug_temp debug_on_5',
+                'test ! -e "$Z2_RUN_DIR/debug_until"',
+                'test ! -e "$Z2_RUN_DIR/debug_timer.pid"',
                 # backup_export
                 "call BK_EXPORT backup_export empty",
                 # backup_restore round-trip using exported data_b64 via awk extraction
@@ -730,7 +742,7 @@ def test_rpcd_m4_debug_temp_and_backup_roundtrip_and_security() -> None:
         assert dbg5 == {"ok": True, "enabled": True, "minutes": 5}
         assert sec["PID_ON_5"].strip().isdigit()
         calls_on_5 = sec["CALLS_ON_5"].splitlines()
-        assert calls_on_5 == ["set-toggle debug_log 1", "apply --reason debug_temp"]
+        assert calls_on_5 == ["apply --reason debug_temp"]
 
         dbg99 = j("DEBUG_ON_99")
         assert dbg99 == {"ok": True, "enabled": True, "minutes": 30}
@@ -740,7 +752,8 @@ def test_rpcd_m4_debug_temp_and_backup_roundtrip_and_security() -> None:
         assert dbg_off == {"ok": True, "enabled": False}
         assert sec["PID_AFTER_OFF"].strip() == "REMOVED"
         calls_off = sec["CALLS_OFF"].splitlines()
-        assert calls_off == ["set-toggle debug_log 0", "apply --reason debug_off"]
+        assert calls_off == ["apply --reason debug_off"]
+        assert j("DEBUG_FAIL")["ok"] is False
 
         bk_exp = j("BK_EXPORT")
         assert bk_exp["ok"] is True
@@ -757,7 +770,7 @@ def test_rpcd_m4_debug_temp_and_backup_roundtrip_and_security() -> None:
         assert bk_res["ok"] is True
         assert bk_res["restored"] is True
         assert bk_res["applied"] is True
-        assert sec["RESTORE_CALLS"].strip() == "apply --reason backup_restore"
+        assert sec["RESTORE_CALLS"].strip().startswith("restore-dir /tmp/")
         assert sec["RESTORED_CONFIG"] + "\n" == uci_text
         assert sec["RESTORED_CUSTOM"].strip() == "custom-arg"
         assert sec["RESTORED_LIST"].strip() == "example.com"
@@ -840,3 +853,7 @@ def test_build_apk_luci_check_only() -> None:
         f"build-apk.py --check-only failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
     )
     assert "lmo catalogs:" in proc.stdout, f"expected 'lmo catalogs:' in stdout:\n{proc.stdout}"
+
+
+def test_luci_drafts_and_chunk_transport() -> None:
+    subprocess.run(["node", "tests/luci_behaviour.js"], cwd=REPO_ROOT, check=True, timeout=15)

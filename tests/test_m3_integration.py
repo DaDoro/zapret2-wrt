@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -236,7 +237,7 @@ def test_m3_syntax_and_acl_schema() -> None:
     overlap = read_methods & write_methods
     assert not overlap, f"ACL methods duplicated in both read and write: {sorted(overlap)}"
 
-    acl_methods = read_methods | write_methods
+    acl_methods = read_methods | write_methods | set(acl_data["luci-app-zapret2-wrt-backup"]["write"]["ubus"]["zapret2"])
     missing_from_acl = sorted(rpcd_methods - acl_methods)
     orphan_in_acl = sorted(acl_methods - rpcd_methods)
     assert not missing_from_acl, f"rpcd methods missing from ACL: {missing_from_acl}"
@@ -266,7 +267,12 @@ def test_hooks_env_stdin_ubus_and_timeout() -> None:
             '} > "$out"\n'
         )
         disabled_hook = '#!/bin/sh\necho "should-not-run" > "$Z2_RUN_DIR/disabled_ran"\n'
-        hang_hook = "#!/bin/sh\nsleep 30\n"
+        hang_hook = (
+            "#!/bin/sh\n"
+            "(trap '' TERM; exec sleep 30) &\n"
+            'echo "$!" > "$Z2_RUN_DIR/child.pid"\n'
+            "wait\n"
+        )
         mock_ubus = (
             "#!/bin/sh\n"
             'printf "%s\\n" "$*" >> "$Z2_RUN_DIR/ubus_calls.log"\n'
@@ -324,6 +330,9 @@ def test_hooks_env_stdin_ubus_and_timeout() -> None:
                 't1="$(date +%s)"',
                 'echo "@@TIMEOUT_ELAPSED@@"',
                 'echo "$((t1 - t0))"',
+                'pid="$(cat "$Z2_RUN_DIR/child.pid")"',
+                'if [ -r "/proc/$pid/status" ]; then grep -q "^State:.*Z" "/proc/$pid/status"; fi',
+                'test -z "$(find "$Z2_RUN_DIR" -name "event.*.json")"',
             ]
         )
         proc = _run_sh_script(script, mounts=mounts, timeout=60)
@@ -581,6 +590,7 @@ def test_rpcd_plugin_methods() -> None:
             "list_replace": {
                 "name": "general",
                 "action": "replace",
+                "revision": hashlib.sha256(huge_lines.encode()).hexdigest(),
                 "entries": "https://Alpha.Test/foo?x=1\n# comment\nhttp://beta.test/\n",
             },
             "dev_exclude": {"action": "exclude", "target": "192.168.1.50"},

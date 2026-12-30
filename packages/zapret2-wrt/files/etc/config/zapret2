@@ -16,7 +16,6 @@ config flowseal 'flowseal'
 
 config network 'network'
 	option flowoffload 'hardware'
-	option auto_ports '1'
 	option extra_ports_tcp ''
 	option extra_ports_udp ''
 	option pkt_out_tcp '20'

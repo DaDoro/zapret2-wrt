@@ -1,5 +1,9 @@
 # Cron watchdog manager and health monitor for zapret2-wrt (POSIX sh / BusyBox ash)
 
+if ! command -v z2_runtime_check >/dev/null 2>&1; then
+	. "$Z2_SHARE_DIR/lib/status.sh"
+fi
+
 Z2_CRONTAB_FILE="${Z2_CRONTAB_FILE:-/etc/crontabs/root}"
 Z2_CRON_INIT="${Z2_CRON_INIT:-/etc/init.d/cron}"
 Z2_UPTIME_MIN="${Z2_UPTIME_MIN:-90}"
@@ -60,37 +64,10 @@ _z2_wd_load_state() {
 }
 
 _z2_wd_check_runtime() {
-	_ZW_DETAIL=""
 	_ZW_CUR_DROPS=0
-
-	_zw_c_pid="$(z2_nfqws2_pid 2>/dev/null || true)"
-	if [ -z "$_zw_c_pid" ] || ! z2_is_uint "$_zw_c_pid" || ! kill -0 "$_zw_c_pid" 2>/dev/null; then
-		_ZW_DETAIL="nfqws2_not_running"
-		return 1
-	fi
-
-	if [ -r "$Z2_NFQUEUE_PROC" ]; then
-		_zw_c_q="$(Z2_Q="$Z2_QNUM" awk '$1 == ENVIRON["Z2_Q"] { print $6; found = 1; exit } END { if (!found) exit 1 }' "$Z2_NFQUEUE_PROC" 2>/dev/null)" || {
-			_ZW_DETAIL="nfqueue_missing"
-			return 1
-		}
-		if z2_is_uint "$_zw_c_q"; then
-			_ZW_CUR_DROPS="$_zw_c_q"
-		fi
-	fi
-
-	if command -v z2_nft_table_exists >/dev/null 2>&1; then
-		if ! z2_nft_table_exists 2>/dev/null; then
-			_ZW_DETAIL="nft_table_missing"
-			return 1
-		fi
-	elif command -v nft >/dev/null 2>&1; then
-		if ! nft list table inet "$Z2_NFT_TABLE" >/dev/null 2>&1; then
-			_ZW_DETAIL="nft_table_missing"
-			return 1
-		fi
-	fi
-
+	_ZW_DETAIL="$(z2_runtime_check)" || return $?
+	_zw_drops="$(awk -v q="$Z2_QNUM" '$1 == q { print $6; exit }' "$Z2_NFQUEUE_PROC" 2>/dev/null)"
+	if z2_is_uint "$_zw_drops"; then _ZW_CUR_DROPS="$_zw_drops"; fi
 	return 0
 }
 
@@ -171,7 +148,8 @@ z2_watchdog_sync() {
 	fi
 	_zw_tmp="$_zw_tmp_base/crontab.z2.tmp.$$"
 
-	if [ -r "$Z2_CRONTAB_FILE" ]; then
+	if [ -e "$Z2_CRONTAB_FILE" ]; then
+		[ -r "$Z2_CRONTAB_FILE" ] || return 1
 		Z2_WD_TAG="$_Z2_WD_TAG" awk '
 			index($0, ENVIRON["Z2_WD_TAG"]) == 0 { print }
 		' "$Z2_CRONTAB_FILE" > "$_zw_tmp" || { rm -f "$_zw_tmp"; return 1; }
@@ -180,7 +158,9 @@ z2_watchdog_sync() {
 	fi
 
 	if [ "$_zw_en" = "1" ]; then
-		if [ "$_zw_interval" -eq 1 ]; then
+		if [ "$_zw_interval" -eq 60 ]; then
+			_zw_sched="0 * * * *"
+		elif [ "$_zw_interval" -eq 1 ]; then
 			_zw_sched="* * * * *"
 		else
 			_zw_sched="*/${_zw_interval} * * * *"
@@ -203,7 +183,7 @@ z2_watchdog_sync() {
 	rm -f "$_zw_tmp"
 
 	if [ -x "$Z2_CRON_INIT" ]; then
-		"$Z2_CRON_INIT" restart >/dev/null 2>&1 || true
+		"$Z2_CRON_INIT" restart >/dev/null 2>&1 || return 1
 	fi
 	return 0
 }
@@ -252,6 +232,8 @@ z2_watchdog_status() {
 }
 
 z2_watchdog_run() {
+	[ ! -f "$Z2_RUN_DIR/manual-stop" ] || return 0
+	if command -v z2_test_is_running >/dev/null 2>&1 && z2_test_is_running; then return 0; fi
 	_zw_r_en="$(z2_uci_get main enabled 0)"
 	if [ "$_zw_r_en" != "1" ]; then
 		return 0
@@ -266,9 +248,17 @@ z2_watchdog_run() {
 
 	_z2_wd_load_state
 
-	if ! _z2_wd_check_runtime; then
+	_zw_rc=0
+	_z2_wd_check_runtime || _zw_rc=$?
+	if [ "$_zw_rc" -eq 2 ]; then
+		_z2_wd_save_state unknown "$_ZW_DETAIL" "$WD_DROPS"
+		return 1
+	elif [ "$_zw_rc" -ne 0 ]; then
 		_z2_wd_emit crashed "watchdog detected down: $_ZW_DETAIL"
-		Z2_SUPPRESS_INIT_EVENT=1 "$Z2_INIT_SCRIPT" restart >/dev/null 2>&1 || true
+		Z2_SUPPRESS_INIT_EVENT=1 "$Z2_INIT_SCRIPT" restart >/dev/null 2>&1 || {
+			_z2_wd_save_state down restart_failed "$_ZW_CUR_DROPS"
+			return 1
+		}
 		sleep "$Z2_WATCHDOG_SLEEP"
 		if _z2_wd_check_runtime; then
 			_z2_wd_save_state ok "" "$_ZW_CUR_DROPS"

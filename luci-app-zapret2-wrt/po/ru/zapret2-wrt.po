@@ -115,14 +115,6 @@ msgid "The active strategy uses TCP timestamp fooling, which requires net.ipv4.t
 msgstr "Активная стратегия использует подмену меток времени TCP, для которой требуется параметр ядра net.ipv4.tcp_timestamps=1 на роутере."
 
 #: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
-msgid "kmod-nft-queue kernel module missing"
-msgstr "Отсутствует модуль ядра kmod-nft-queue"
-
-#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
-msgid "The kernel NFQUEUE module for nftables is not installed or failed to load. Install kmod-nft-queue and restart."
-msgstr "Модуль ядра NFQUEUE для nftables не установлен или не загрузился. Установите kmod-nft-queue и перезапустите службу."
-
-#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
 msgid "Presets bundle may be outdated"
 msgstr "Набор пресетов может быть устаревшим"
 
@@ -307,10 +299,6 @@ msgstr "Не удалось обновить режим разгрузки ме�
 #: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
 msgid "Firewall software offloading disabled and settings applied"
 msgstr "Программная разгрузка межсетевого экрана отключена, настройки применены"
-
-#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
-msgid "Firewall updated, but apply reported an issue: %s"
-msgstr "Настройки межсетевого экрана обновлены, но при применении возникла проблема: %s"
 
 #: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
 msgid "Debug logging disabled"
@@ -529,14 +517,6 @@ msgid "No presets match the current filter."
 msgstr "Нет пресетов, соответствующих текущему фильтру."
 
 #: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
-msgid "Failed to update %s: %s"
-msgstr "Не удалось обновить «%s»: %s"
-
-#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
-msgid "Failed to save custom profile: %s"
-msgstr "Не удалось сохранить пользовательский профиль: %s"
-
-#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
 msgid "Strategy settings saved and applied"
 msgstr "Настройки стратегии сохранены и применены"
 
@@ -555,10 +535,6 @@ msgstr "Закрыть"
 #: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
 msgid "Validation failed"
 msgstr "Ошибка проверки"
-
-#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
-msgid "The configuration could not be applied. Your previous running service was left untouched."
-msgstr "Не удалось применить конфигурацию. Предыдущая работающая служба не была затронута."
 
 #: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
 msgid "No preset selected"
@@ -717,10 +693,6 @@ msgid "Optional display name"
 msgstr "Необязательное отображаемое имя"
 
 #: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
-msgid "Preset Mode"
-msgstr "Режим пресетов"
-
-#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
 msgid "Expert Mode"
 msgstr "Экспертный режим"
 
@@ -744,10 +716,6 @@ msgstr "Обновить пресеты с %s до %s?"
 #: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
 msgid "Cancel"
 msgstr "Отмена"
-
-#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
-msgid "Presets updated to %s"
-msgstr "Пресеты обновлены до %s"
 
 #: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
 msgid "Update"
@@ -965,20 +933,8 @@ msgid "Actions"
 msgstr "Действия"
 
 #: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
-msgid "Current Strategy"
-msgstr "Текущая стратегия"
-
-#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
-msgid "Quick (Top Presets)"
-msgstr "Быстрый (топ пресетов)"
-
-#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
 msgid "All Presets"
 msgstr "Все пресеты"
-
-#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
-msgid "YouTube / googlevideo"
-msgstr "YouTube / googlevideo"
 
 #: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
 msgid "Custom Domains"
@@ -1015,10 +971,6 @@ msgstr "Остановка теста и восстановление исход
 #: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
 msgid "Stop Test"
 msgstr "Остановить тест"
-
-#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
-msgid "Your original strategy is restored automatically when the test finishes or is cancelled."
-msgstr "Исходная стратегия автоматически восстанавливается после завершения или отмены теста."
 
 #: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
 msgid "Progress & Summary"
@@ -1221,18 +1173,6 @@ msgid "Saved %s (%d lines)."
 msgstr "Сохранено %s (%d строк)."
 
 #: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
-msgid "Saved %s (%d lines) and applied changes."
-msgstr "Сохранено %s (%d строк), изменения применены."
-
-#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
-msgid "List saved, but apply failed and was rolled back: %s"
-msgstr "Список сохранён, но применение не удалось и выполнен откат: %s"
-
-#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
-msgid "List saved, but apply failed: %s"
-msgstr "Список сохранён, но применение не удалось: %s"
-
-#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
 msgid "Preview truncated: "
 msgstr "Предпросмотр усечён: "
 
@@ -1330,10 +1270,6 @@ msgid "Excluded %s. nftables was updated live."
 msgstr "Исключено: %s. Таблица nftables обновлена на лету."
 
 #: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
-msgid "Included %s. nftables was updated live."
-msgstr "Включено: %s. Таблица nftables обновлена на лету."
-
-#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
 msgid "Include %s"
 msgstr "Включить %s"
 
@@ -1406,8 +1342,8 @@ msgid "LAN Device Exclusions"
 msgstr "Исключения устройств LAN"
 
 #: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
-msgid "Bypass zapret2 for specific LAN devices by IPv4, CIDR, or MAC address. Changes update nftables live."
-msgstr "Обход обработки zapret2 для выбранных устройств LAN по IPv4, CIDR или MAC-адресу. Изменения применяются в nftables на лету."
+msgid "Bypass zapret2 for specific LAN devices by IPv4, CIDR, or MAC address."
+msgstr "Обход обработки zapret2 для выбранных устройств LAN по IPv4, CIDR или MAC-адресу."
 
 #: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
 msgid "Active Exclusions"
@@ -1450,14 +1386,6 @@ msgid "fw4 offload conflict fixed and applied."
 msgstr "Конфликт разгрузки fw4 устранён и изменения применены."
 
 #: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
-msgid "Offload updated, but apply failed and was rolled back: %s"
-msgstr "Режим разгрузки обновлён, но применение не удалось и выполнен откат: %s"
-
-#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
-msgid "Offload updated, but apply failed: %s"
-msgstr "Режим разгрузки обновлён, но применение не удалось: %s"
-
-#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
 msgid "TCP packets out"
 msgstr "Исходящие пакеты TCP"
 
@@ -1478,20 +1406,8 @@ msgid "%s must be a non-negative integer."
 msgstr "«%s» должно быть неотрицательным целым числом."
 
 #: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
-msgid "Failed to stage UCI changes: %s"
-msgstr "Не удалось подготовить изменения UCI: %s"
-
-#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
 msgid "Network settings saved and applied."
 msgstr "Сетевые настройки сохранены и применены."
-
-#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
-msgid "Settings committed, but apply failed and was rolled back: %s"
-msgstr "Настройки записаны, но применение не удалось и выполнен откат: %s"
-
-#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
-msgid "Settings committed, but apply failed: %s"
-msgstr "Настройки записаны, но применение не удалось: %s"
 
 #: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
 msgid "Failed to save network settings: %s"
@@ -1504,10 +1420,6 @@ msgstr "Сеть и разгрузка"
 #: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
 msgid "Configure flow offloading, queued ports, packet limits, IPv6, and interfaces."
 msgstr "Настройка разгрузки трафика, портов очереди, лимитов пакетов, IPv6 и интерфейсов."
-
-#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
-msgid "Use Hardware mode on routers with fw4 offload enabled."
-msgstr "Используйте аппаратный режим на роутерах с включённой разгрузкой fw4."
 
 #: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
 msgid "LAN interfaces"
@@ -1556,10 +1468,6 @@ msgstr "Исходящие пакеты UDP (pkt_out_udp)"
 #: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
 msgid "UDP packets in (pkt_in_udp)"
 msgstr "Входящие пакеты UDP (pkt_in_udp)"
-
-#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
-msgid "Auto-sync ports from preset"
-msgstr "Автоматически синхронизировать порты из пресета"
 
 #: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
 msgid "Disable IPv6"
@@ -1818,14 +1726,6 @@ msgid "Inspect the live inet zapret2_wrt firewall table."
 msgstr "Просмотр текущей таблицы межсетевого экрана inet zapret2_wrt."
 
 #: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
-msgid "Rollback to last-good"
-msgstr "Откат к последней рабочей версии"
-
-#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
-msgid "Restore the last-known-good configuration snapshot and restart zapret2? Current unsaved changes will be overwritten."
-msgstr "Восстановить последний рабочий снимок конфигурации и перезапустить zapret2? Текущие несохранённые изменения будут перезаписаны."
-
-#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
 msgid "Rolling back..."
 msgstr "Откат..."
 
@@ -1838,20 +1738,12 @@ msgid "Rollback completed."
 msgstr "Откат выполнен."
 
 #: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
-msgid "Rolled back to last-good snapshot."
-msgstr "Выполнен откат к последнему рабочему снимку."
-
-#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
 msgid "Confirm Rollback"
 msgstr "Подтвердить откат"
 
 #: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
 msgid "Rollback"
 msgstr "Откат"
-
-#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
-msgid "Revert configuration and lists to the last-known-good snapshot created during the previous successful apply."
-msgstr "Вернуть конфигурацию и списки к последнему рабочему снимку, созданному при предыдущем успешном применении."
 
 #: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
 msgid "Export Backup (.tar.gz)"
@@ -1890,10 +1782,6 @@ msgid "Restore Backup"
 msgstr "Восстановление резервной копии"
 
 #: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
-msgid "Restore archive %s (%s)? Existing /etc/config/zapret2 and /etc/zapret2-wrt files will be overwritten and applied."
-msgstr "Восстановить архив %s (%s)? Существующие файлы /etc/config/zapret2 и /etc/zapret2-wrt будут перезаписаны и применены."
-
-#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
 msgid "Restoring..."
 msgstr "Восстановление..."
 
@@ -1918,10 +1806,6 @@ msgid "Backup restored and applied."
 msgstr "Резервная копия восстановлена и применена."
 
 #: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
-msgid "Archive extracted, but apply failed."
-msgstr "Архив распакован, но применить изменения не удалось."
-
-#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
 msgid "Backup restore failed."
 msgstr "Не удалось восстановить резервную копию."
 
@@ -1936,10 +1820,6 @@ msgstr "Подтвердить восстановление"
 #: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
 msgid "Backup & Restore"
 msgstr "Резервное копирование и восстановление"
-
-#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
-msgid "Export or restore /etc/config/zapret2 and /etc/zapret2-wrt as a .tar.gz archive (max 256 KiB)."
-msgstr "Экспорт или восстановление /etc/config/zapret2 и /etc/zapret2-wrt в архиве .tar.gz (макс. 256 КиБ)."
 
 #: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
 msgid "Restore from archive"
@@ -2002,22 +1882,6 @@ msgid "Downloading and verifying presets bundle..."
 msgstr "Загрузка и проверка набора пресетов..."
 
 #: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
-msgid "Presets updated to %s (%d presets)."
-msgstr "Пресеты обновлены до %s (пресетов: %d)."
-
-#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
-msgid "Presets updated."
-msgstr "Пресеты обновлены."
-
-#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
-msgid "Update failed validation and was rolled back."
-msgstr "Обновление не прошло проверку, выполнен откат."
-
-#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
-msgid "Presets update failed."
-msgstr "Не удалось обновить пресеты."
-
-#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
 msgid "Updates"
 msgstr "Обновления"
 
@@ -2044,3 +1908,205 @@ msgstr "Интеграция (API и хуки)"
 #: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
 msgid "Diagnostics & Backup"
 msgstr "Диагностика и резервные копии"
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Change preset"
+msgstr "Сменить пресет"
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Changes could not be applied. Check the service status and logs."
+msgstr "Изменения не применены. Проверьте состояние службы и журнал."
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+msgid "Check WAN detection and the active TCP and UDP ports."
+msgstr "Проверьте определение WAN и активные порты TCP и UDP."
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+msgid "Check the running process and queue number."
+msgstr "Проверьте процесс и номер очереди."
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Compare all installed presets."
+msgstr "Сравнить все установленные пресеты."
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Compare common presets on your own URLs."
+msgstr "Сравнить популярные пресеты на ваших адресах."
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Compare commonly used presets."
+msgstr "Сравнить популярные пресеты."
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Compare presets and YouTube settings."
+msgstr "Сравнить пресеты и настройки YouTube."
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Confidential backup includes settings, lists, presets and hooks. Keep it private. Limits are 256 KiB compressed and 8 MiB expanded."
+msgstr "Архив содержит настройки, списки, пресеты и хуки с возможными секретами. Храните его в защищённом месте. Лимит архива — 256 КиБ, после распаковки — 8 МиБ."
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Could not apply network settings: %s"
+msgstr "Ошибка применения сетевых настроек (%s)"
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Could not reload settings. Reload this page before saving."
+msgstr "Не удалось прочитать настройки. Обновите страницу перед сохранением."
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Current"
+msgstr "Текущая"
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Custom profile is empty."
+msgstr "Профиль эксперта пуст."
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+msgid "Disable software flow offloading for the entire router, reload the firewall and set Zapret2 to hardware mode? This may interrupt connections and reduce throughput."
+msgstr "Отключить программную разгрузку на всём роутере, перезагрузить межсетевой экран и включить аппаратную разгрузку в Zapret2? Соединения могут прерваться, а скорость снизиться."
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Discard this draft and reload the list?"
+msgstr "Удалить этот черновик и загрузить список заново?"
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Excluded by subnet %s"
+msgstr "Исключено подсетью %s"
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "HTTP response"
+msgstr "Ответ HTTP"
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Incomplete backup."
+msgstr "Архив получен не полностью."
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+msgid "Incomplete upload."
+msgstr "Загрузка не завершена."
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "List saved and applied."
+msgstr "Список сохранён и применён."
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+msgid "Missing queue rules"
+msgstr "Нет правил отправки в очередь"
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+msgid "NFQUEUE is not registered"
+msgstr "Очередь NFQUEUE не зарегистрирована"
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Network settings rolled back: %s"
+msgstr "Восстановлены прежние сетевые настройки (%s)"
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "No advantage detected."
+msgstr "Преимущество не выявлено."
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Original strategy %d/%d"
+msgstr "Исходная стратегия %d/%d"
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/overview.js
+msgid "Pending changes for %s (%s)"
+msgstr "Есть неприменённые изменения для %s (%s)"
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Preset ports are always included. Global fw4 software offloading can bypass the queue."
+msgstr "Порты пресета добавляются всегда. При программной разгрузке fw4 трафик может идти в обход очереди."
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+msgid "Presets installed. Changes take effect on the next start."
+msgstr "Пресеты установлены. Изменения вступят в силу при следующем запуске."
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+msgid "Presets updated and applied."
+msgstr "Пресеты обновлены и применены."
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+msgid "Queue diagnostics unavailable"
+msgstr "Диагностика очереди недоступна"
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Quick"
+msgstr "Быстрый"
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+msgid "Recovery could not be verified."
+msgstr "Восстановление не подтверждено."
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Reload"
+msgstr "Обновить"
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/strategies.js
+msgid "Replace the current Expert draft?"
+msgstr "Заменить текущий черновик профиля эксперта?"
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Restore %s (%s)? This replaces /etc/config/zapret2 and /etc/zapret2-wrt, removes files absent from the archive and discards unsaved settings. Only restore trusted backups with executable hooks."
+msgstr "Восстановить %s (%s)? Содержимое /etc/config/zapret2 и /etc/zapret2-wrt будет заменено. Файлы, которых нет в архиве, и несохранённые настройки будут удалены. Хуки из архива могут выполнять команды. Используйте только доверенные копии."
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Restore previous configuration"
+msgstr "Восстановить прежние настройки"
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Restore the previous verified configuration and restart Zapret2? This discards unsaved settings on this page."
+msgstr "Восстановить предыдущую проверенную конфигурацию и перезапустить Zapret2? Несохранённые изменения на этой странице будут потеряны."
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/settings.js
+msgid "Restore the previous verified configuration, or the latest verified copy if there is only one."
+msgstr "Восстанавливает предыдущую проверенную конфигурацию. Если есть только один снимок, используется он."
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Retry"
+msgstr "Повторить"
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Rule changes have not been verified."
+msgstr "Применение правил не подтверждено."
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Rules updated for new connections. Existing connections may keep their previous behavior."
+msgstr "Правила обновлены для новых соединений. Открытые соединения могут продолжить работать по старым правилам."
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/lists.js
+msgid "Saved for the next service start."
+msgstr "Сохранено до следующего запуска службы."
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Scores count completed HTTP requests with a 2xx or 3xx response. A response alone does not confirm access to content."
+msgstr "Баллы начисляются за завершённые HTTP-запросы с кодом 2xx или 3xx. Сам по себе ответ сервера не подтверждает доступ к содержимому."
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Test failed at %s"
+msgstr "Сбой теста на этапе %s"
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Test the running strategy without restarting the service."
+msgstr "Проверить текущую стратегию без перезапуска службы."
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "Traffic processing will be interrupted for all devices during comparison."
+msgstr "На время сравнения обработка трафика будет отключаться для всех устройств."
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+msgid "Update failed. Previous presets restored."
+msgstr "Обновление не удалось. Прежние пресеты восстановлены."
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+msgid "Update failed. Recovery could not be verified."
+msgstr "Обновление не удалось. Восстановление не подтверждено."
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/zapret2/api.js
+msgid "Upload exceeds 256 KiB."
+msgstr "Размер загрузки превышает 256 КиБ."
+
+#: luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js
+msgid "YouTube"
+msgstr "YouTube"

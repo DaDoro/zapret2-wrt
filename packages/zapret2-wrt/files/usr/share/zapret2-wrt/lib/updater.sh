@@ -400,6 +400,56 @@ _zu_files_equal() {
 	}' bfile="$_zu_fe_b" "$_zu_fe_a" 2>/dev/null
 }
 
+# Package tags and preset versions are independent numeric sequences.
+# Return true only for strictly newer releases, never for a channel tag.
+_zu_newer() {
+	awk -v newer="$1" -v older="$2" -v kind="$3" 'BEGIN {
+		if (kind == "pkg") {
+			if (newer !~ /^[0-9]+\.[0-9]+\.[0-9]+(-r[0-9]+)?$/) exit 1
+			if (older !~ /^[0-9]+\.[0-9]+\.[0-9]+(-r[0-9]+)?$/) exit 1
+		} else {
+			if (newer !~ /^[0-9]+(\.[0-9]+)*(-[0-9]+)?$/) exit 1
+			if (older == "builtin") exit 0
+			if (older !~ /^[0-9]+(\.[0-9]+)*(-[0-9]+)?$/) exit 1
+		}
+		n=split(newer,a,/(\.|-r?)/)
+		m=split(older,b,/(\.|-r?)/)
+		for (i=1; i<=n || i<=m; i++) {
+			if (a[i]+0 != b[i]+0) exit (a[i]+0 > b[i]+0 ? 0 : 1)
+		}
+		exit 1
+	}'
+}
+
+_zu_lua_compatible() (
+	# The core owns executable Lua. Even legacy bundles without a hash map
+	# must carry byte-identical copies of any scripts they provide.
+	for _lua in "$1"/lua/*.lua; do
+		[ -f "$_lua" ] || continue
+		cmp -s "$_lua" "$Z2_SHARE_DIR/lua/${_lua##*/}" || exit 1
+	done
+	if grep -q '"required_lua_sha256"' "$1/manifest.json"; then
+		# Schema 1 writes a flat map of basename to SHA-256.
+		awk '
+			{ line = line $0 }
+			END {
+				if (!sub(/^.*"required_lua_sha256"[[:space:]]*:[[:space:]]*\{/, "", line)) exit 1
+				if (!sub(/\}.*/, "", line)) exit 1
+				gsub(/[[:space:]]/, "", line)
+				if (!length(line)) exit 0
+				n=split(line, rows, ",")
+				for (i=1; i<=n; i++) {
+					if (rows[i] !~ /^"[a-zA-Z0-9_.-]+\.lua":"[a-f0-9]+"$/) exit 1
+					split(rows[i],fields,"\"")
+					if (length(fields[4]) != 64) exit 1
+					print fields[4] "  " fields[2]
+				}
+			}
+		' "$1/manifest.json" > "$2" || exit 1
+		[ ! -s "$2" ] || (cd "$Z2_SHARE_DIR/lua" && sha256sum -c "$2" >/dev/null) || exit 1
+	fi
+)
+
 z2_update_check() {
 	_zu_c_url=""
 	_zu_c_json=0
@@ -486,11 +536,11 @@ z2_update_check() {
 
 	_zu_cur_pkg_norm="$(_zu_strip_v "$_zu_cur_pkg")"
 	_zu_presets_avail="false"
-	if [ -n "$_zu_rem_presets" ] && [ "$_zu_rem_presets" != "$_zu_cur_presets" ]; then
+	if _zu_newer "$_zu_rem_presets" "$_zu_cur_presets" presets; then
 		_zu_presets_avail="true"
 	fi
 	_zu_pkg_avail="false"
-	if [ -n "$_zu_rem_pkg" ] && [ "$_zu_rem_pkg" != "$_zu_cur_pkg_norm" ]; then
+	if _zu_newer "$_zu_rem_pkg" "$_zu_cur_pkg_norm" pkg; then
 		_zu_pkg_avail="true"
 	fi
 
@@ -643,7 +693,7 @@ z2_update_presets() {
 			--url)
 				if [ "$#" -lt 2 ]; then
 					_zu_emit_err "$_zu_p_json" "missing value for --url"
-					return $?
+					return 1
 				fi
 				_zu_p_url="$2"
 				shift 2
@@ -654,39 +704,28 @@ z2_update_presets() {
 				;;
 			*)
 				_zu_emit_err "$_zu_p_json" "unknown option: $1"
-				return $?
+				return 1
 				;;
 		esac
 	done
 
 	if ! _zu_resolve_urls "$_zu_p_url"; then
 		_zu_emit_err "$_zu_p_json" "$_ZU_ERROR"
-		return $?
+		return 1
 	fi
 
 	if [ "$_ZU_CONFIGURED" -eq 0 ]; then
 		_zu_emit_err "$_zu_p_json" "updates repository is not configured"
-		return $?
-	fi
-
-	if command -v z2_test_is_running >/dev/null 2>&1 && z2_test_is_running; then
-		_zu_emit_err "$_zu_p_json" "strategy test is running; stop it first"
-		return $?
-	fi
-
-	if ! z2_lock_acquire; then
-		_zu_emit_err "$_zu_p_json" "could not acquire lock; another operation is in progress"
-		return $?
+		return 1
 	fi
 
 	_zu_p_tmp="$Z2_RUN_DIR/update.$$"
 	rm -rf "$_zu_p_tmp"
 	if ! mkdir -p "$_zu_p_tmp"; then
-		z2_lock_release
 		_zu_emit_err "$_zu_p_json" "cannot create temp directory"
-		return $?
+		return 1
 	fi
-	chmod 0755 "$_zu_p_tmp" 2>/dev/null || true
+	chmod 0700 "$_zu_p_tmp" 2>/dev/null || true
 
 	_zu_sums="$_zu_p_tmp/SHA256SUMS"
 	_zu_bundle="$_zu_p_tmp/presets-bundle.tar.gz"
@@ -699,107 +738,93 @@ z2_update_presets() {
 			_zu_active_base="$_ZU_FALLBACK_URL"
 		else
 			rm -rf "$_zu_p_tmp"
-			z2_lock_release
 			_zu_emit_err "$_zu_p_json" "failed to download SHA256SUMS"
-			return $?
+			return 1
 		fi
 	fi
 
 	if ! _zu_fetch "${_zu_active_base}/presets-bundle.tar.gz" "$_zu_bundle" 45; then
 		rm -rf "$_zu_p_tmp"
-		z2_lock_release
 		_zu_emit_err "$_zu_p_json" "failed to download presets-bundle.tar.gz"
-		return $?
+		return 1
 	fi
 
 	_zu_size="$(wc -c < "$_zu_bundle" 2>/dev/null | awk '{ print $1; exit }')"
 	if ! z2_is_uint "$_zu_size" || [ "$_zu_size" -lt 1 ] || [ "$_zu_size" -gt "$_zu_max_bytes" ]; then
 		rm -rf "$_zu_p_tmp"
-		z2_lock_release
 		_zu_emit_err "$_zu_p_json" "bundle size out of bounds"
-		return $?
+		return 1
 	fi
 
 	if ! command -v sha256sum >/dev/null 2>&1; then
 		rm -rf "$_zu_p_tmp"
-		z2_lock_release
 		_zu_emit_err "$_zu_p_json" "sha256sum is not available"
-		return $?
+		return 1
 	fi
 
 	_zu_expected_hash="$(_zu_parse_sha256sums "$_zu_sums" "presets-bundle.tar.gz" || true)"
 	if [ -z "$_zu_expected_hash" ]; then
 		rm -rf "$_zu_p_tmp"
-		z2_lock_release
 		_zu_emit_err "$_zu_p_json" "invalid or missing checksum entry for presets-bundle.tar.gz"
-		return $?
+		return 1
 	fi
 
 	_zu_actual_hash="$(sha256sum "$_zu_bundle" 2>/dev/null | awk '{ print tolower($1); exit }')"
 	if ! Z2_H="$_zu_actual_hash" awk 'BEGIN { exit (ENVIRON["Z2_H"] ~ /^[0-9a-f]{64}$/ ? 0 : 1) }'; then
 		rm -rf "$_zu_p_tmp"
-		z2_lock_release
 		_zu_emit_err "$_zu_p_json" "failed to compute bundle sha256"
-		return $?
+		return 1
 	fi
 
 	if [ "$_zu_actual_hash" != "$_zu_expected_hash" ]; then
 		rm -rf "$_zu_p_tmp"
-		z2_lock_release
 		_zu_emit_err "$_zu_p_json" "sha256 mismatch"
-		return $?
+		return 1
 	fi
 
 	if ! tar -tzf "$_zu_bundle" > "$_zu_p_tmp/tar_list.txt" 2>/dev/null; then
 		rm -rf "$_zu_p_tmp"
-		z2_lock_release
 		_zu_emit_err "$_zu_p_json" "invalid tar.gz archive"
-		return $?
+		return 1
 	fi
 
 	_zu_path_err="$(_zu_check_tar_paths "$_zu_p_tmp/tar_list.txt" || true)"
 	if [ -n "$_zu_path_err" ]; then
 		rm -rf "$_zu_p_tmp"
-		z2_lock_release
 		_zu_emit_err "$_zu_p_json" "unsafe archive path: ${_zu_path_err}"
-		return $?
+		return 1
 	fi
 
 	if ! tar -tvzf "$_zu_bundle" > "$_zu_p_tmp/tar_verb.txt" 2>/dev/null; then
 		rm -rf "$_zu_p_tmp"
-		z2_lock_release
 		_zu_emit_err "$_zu_p_json" "failed to inspect archive entries"
-		return $?
+		return 1
 	fi
 
 	_zu_verb_err="$(_zu_check_tar_verbose "$_zu_p_tmp/tar_verb.txt" || true)"
 	if [ -n "$_zu_verb_err" ]; then
 		rm -rf "$_zu_p_tmp"
-		z2_lock_release
 		_zu_emit_err "$_zu_p_json" "unsafe archive entry: ${_zu_verb_err}"
-		return $?
+		return 1
 	fi
 
 	_zu_staged="$_zu_p_tmp/staged"
 	mkdir -p "$_zu_staged" || {
 		rm -rf "$_zu_p_tmp"
-		z2_lock_release
 		_zu_emit_err "$_zu_p_json" "cannot create staging directory"
-		return $?
+		return 1
 	}
 
 	if ! (umask 022 && tar -xzf "$_zu_bundle" -C "$_zu_staged") >/dev/null 2>&1; then
 		rm -rf "$_zu_p_tmp"
-		z2_lock_release
 		_zu_emit_err "$_zu_p_json" "failed to extract presets bundle"
-		return $?
+		return 1
 	fi
 
 	if [ ! -f "$_zu_staged/manifest.json" ]; then
 		rm -rf "$_zu_p_tmp"
-		z2_lock_release
 		_zu_emit_err "$_zu_p_json" "bundle missing manifest.json"
-		return $?
+		return 1
 	fi
 
 	_zu_pcount=0
@@ -810,161 +835,117 @@ z2_update_presets() {
 	done
 	if [ "$_zu_pcount" -eq 0 ]; then
 		rm -rf "$_zu_p_tmp"
-		z2_lock_release
 		_zu_emit_err "$_zu_p_json" "bundle contains no preset files"
-		return $?
+		return 1
 	fi
 
 	_zu_new_ver="$(_zu_json_get_str "$_zu_staged/manifest.json" version 2>/dev/null || true)"
 	if [ -z "$_zu_new_ver" ]; then
 		rm -rf "$_zu_p_tmp"
-		z2_lock_release
 		_zu_emit_err "$_zu_p_json" "invalid manifest.json: missing version"
-		return $?
+		return 1
 	fi
 
 	if ! mkdir -p "$Z2_ETC_DIR"; then
 		rm -rf "$_zu_p_tmp"
-		z2_lock_release
 		_zu_emit_err "$_zu_p_json" "cannot create config directory"
-		return $?
-	fi
-
-	_zu_cur_dir="$Z2_ETC_DIR/presets"
-	_zu_new_dir="$Z2_ETC_DIR/presets.new.$$"
-	_zu_bak_dir="$Z2_ETC_DIR/presets.bak.$$"
-	rm -rf "$_zu_new_dir" "$_zu_bak_dir"
-
-	if ! (umask 022 && cp -r "$_zu_staged" "$_zu_new_dir"); then
-		rm -rf "$_zu_new_dir" "$_zu_p_tmp"
-		z2_lock_release
-		_zu_emit_err "$_zu_p_json" "failed to stage updated presets"
-		return $?
-	fi
-	find "$_zu_new_dir" -type d -exec chmod 0755 {} + 2>/dev/null || true
-	find "$_zu_new_dir" -type f -exec chmod 0644 {} + 2>/dev/null || true
-
-	_zu_had_old=0
-	if [ -e "$_zu_cur_dir" ]; then
-		if ! mv "$_zu_cur_dir" "$_zu_bak_dir"; then
-			rm -rf "$_zu_new_dir" "$_zu_p_tmp"
-			z2_lock_release
-			_zu_emit_err "$_zu_p_json" "failed to back up existing presets"
-			return $?
-		fi
-		_zu_had_old=1
-	fi
-
-	if ! mv "$_zu_new_dir" "$_zu_cur_dir"; then
-		if [ "$_zu_had_old" -eq 1 ]; then
-			mv "$_zu_bak_dir" "$_zu_cur_dir" 2>/dev/null || true
-		fi
-		rm -rf "$_zu_new_dir" "$_zu_p_tmp"
-		z2_lock_release
-		_zu_emit_err "$_zu_p_json" "failed to install updated presets"
-		return $?
-	fi
-
-	_zu_valrun="$_zu_p_tmp/valrun"
-	_zu_val_out="$_zu_p_tmp/validate.out"
-	mkdir -p "$_zu_valrun"
-	chmod 0755 "$_zu_p_tmp" "$_zu_valrun" 2>/dev/null || true
-
-	_zu_val_ok=1
-	if ! (
-		umask 022
-		Z2_RUN_DIR="$_zu_valrun"
-		export Z2_RUN_DIR
-		Z2_LISTS_DIR="$_zu_valrun/lists"
-		export Z2_LISTS_DIR
-		if ! command -v z2_uci_get >/dev/null 2>&1 && [ -r "$Z2_SHARE_DIR/lib/common.sh" ]; then
-			# shellcheck disable=SC1091
-			. "$Z2_SHARE_DIR/lib/common.sh"
-		fi
-		if ! command -v z2_prepare_lists >/dev/null 2>&1 && [ -r "$Z2_SHARE_DIR/lib/lists.sh" ]; then
-			# shellcheck disable=SC1091
-			. "$Z2_SHARE_DIR/lib/lists.sh"
-		fi
-		if ! command -v z2_render >/dev/null 2>&1 && [ -r "$Z2_SHARE_DIR/lib/render.sh" ]; then
-			# shellcheck disable=SC1091
-			. "$Z2_SHARE_DIR/lib/render.sh"
-		fi
-		if command -v z2_render >/dev/null 2>&1 && command -v z2_validate >/dev/null 2>&1; then
-			if [ -x "$Z2_NFQWS2" ] || command -v "$Z2_NFQWS2" >/dev/null 2>&1; then
-				if command -v z2_prepare_lists >/dev/null 2>&1; then
-					z2_prepare_lists "$_zu_valrun/lists" || exit 1
-				fi
-				z2_render "$_zu_valrun/args.conf" "$_zu_valrun/ports.env" || exit 1
-				chmod 0755 "$_zu_valrun" "$_zu_valrun/lists" 2>/dev/null || true
-				chmod 0644 "$_zu_valrun/args.conf" "$_zu_valrun/ports.env" 2>/dev/null || true
-				chmod 0644 "$_zu_valrun/lists"/* 2>/dev/null || true
-				z2_validate "$_zu_valrun/args.conf" "$_zu_valrun/ports.env" || exit 1
-			fi
-		fi
-		exit 0
-	) >"$_zu_val_out" 2>&1; then
-		_zu_val_ok=0
-	fi
-
-	if [ "$_zu_val_ok" -eq 0 ]; then
-		_zu_val_msg="$(awk '{ sub(/\r$/, ""); print }' "$_zu_val_out" 2>/dev/null || true)"
-		rm -rf "$_zu_cur_dir"
-		if [ "$_zu_had_old" -eq 1 ]; then
-			mv "$_zu_bak_dir" "$_zu_cur_dir" 2>/dev/null || true
-		fi
-		rm -rf "$_zu_p_tmp"
-		z2_lock_release
-		if [ "$_zu_p_json" -eq 1 ]; then
-			printf '{"ok":false,"rolled_back":true,"error":"validation failed after presets update","output":"%s"}\n' \
-				"$(z2_json_escape "$_zu_val_msg")"
-			return 0
-		fi
-		printf 'updater: validation failed after presets update (rolled back)\n' >&2
-		if [ -n "$_zu_val_msg" ]; then
-			printf '%s\n' "$_zu_val_msg" >&2
-		fi
 		return 1
 	fi
 
-	rm -rf "$_zu_bak_dir"
-
-	_zu_was_running=0
-	if command -v z2_nfqws2_pid >/dev/null 2>&1 && z2_nfqws2_pid >/dev/null 2>&1; then
-		_zu_was_running=1
+	_zu_old_ver="$(_zu_current_presets_version)"
+	_zu_state=unchanged
+	_zu_applied=false
+	_zu_rc=0
+	if ! _zu_lua_compatible "$_zu_staged" "$_zu_p_tmp/lua.sha256"; then
+		rm -rf "$_zu_p_tmp"
+		_zu_emit_err "$_zu_p_json" "incompatible Lua scripts; update the core package first"
+		return 1
 	fi
-
-	rm -rf "$_zu_p_tmp"
-	z2_lock_release
-
-	_zu_applied="false"
-	if [ "$_zu_p_no_apply" -eq 0 ] && [ "$_zu_was_running" -eq 1 ] && [ -x "$Z2_CTL" ]; then
-		if "$Z2_CTL" apply --reason presets_update >/dev/null 2>&1; then
-			_zu_applied="true"
+	if [ "$_zu_old_ver" = "$_zu_new_ver" ]; then
+		# Compare the actual resources, since generated_at changes on rebuild.
+		_zu_installed="$Z2_ETC_DIR/presets"
+		[ -f "$_zu_installed/manifest.json" ] || _zu_installed="$Z2_SHARE_DIR"
+		for _zu_item in "$_zu_staged"/presets/*.preset "$_zu_staged"/lists/*.txt "$_zu_staged"/fakes/*.bin; do
+			[ -f "$_zu_item" ] || continue
+			_zu_rel="${_zu_item#"$_zu_staged"/}"
+			if ! cmp -s "$_zu_item" "$_zu_installed/$_zu_rel"; then
+				_zu_old_time="$(_zu_json_get_str "$Z2_ETC_DIR/presets/manifest.json" generated_at ||
+					_zu_json_get_str "$Z2_SHARE_DIR/presets/manifest.json" generated_at)"
+				_zu_new_time="$(_zu_json_get_str "$_zu_staged/manifest.json" generated_at)"
+				if [ -n "$_zu_old_time" ] && [ "$_zu_new_time" \> "$_zu_old_time" ]; then
+					_zu_state=deferred
+				fi
+				break
+			fi
+		done
+	elif _zu_newer "$_zu_new_ver" "$_zu_old_ver" presets; then
+		_zu_state=deferred
+	else
+		rm -rf "$_zu_p_tmp"
+		_zu_emit_err "$_zu_p_json" "older or invalid preset version refused"
+		return 1
+	fi
+	if [ "$_zu_state" = deferred ]; then
+		_zu_tree="$_zu_p_tmp/config"
+		_zu_reason=deferred
+		if [ "$_zu_p_no_apply" -eq 0 ] && z2_nfqws2_pid >/dev/null 2>&1; then
+			_zu_reason=presets_update
+		fi
+		if ! (umask 077; _z2_pack_sources "$Z2_ETC_DIR" "$_zu_p_tmp/local.tar.gz") ||
+		   ! _z2_unpack_sources "$_zu_p_tmp/local.tar.gz" "$_zu_tree" ||
+		   ! (Z2_ETC_DIR="$_zu_tree"; z2_migrate_imports) ||
+		   ! rm -rf "$_zu_tree/presets" || ! mv "$_zu_staged" "$_zu_tree/presets"; then
+			rm -rf "$_zu_p_tmp"
+			_zu_emit_err "$_zu_p_json" "cannot stage preset update without losing local files"
+			return 1
+		fi
+		_z2_transaction "$_zu_reason" "$_zu_tree" "$(_z2_cfg_src)" >"$_zu_p_tmp/apply.log" 2>&1 || _zu_rc=$?
+		if [ "$_zu_rc" != 0 ]; then
+			_zu_msg="$(cat "$_zu_p_tmp/apply.log")"
+			_zu_rb=false
+			case "$_zu_rc" in
+				2) _zu_state=rolled_back; _zu_rb=true ;;
+				3) _zu_state=restore_failed ;;
+				*) _zu_state=rejected ;;
+			esac
+			rm -rf "$_zu_p_tmp"
+			_zu_emit_err "$_zu_p_json" "presets update failed: $_zu_msg" \
+				"\"state\":\"$_zu_state\"" "\"rolled_back\":$_zu_rb" '"applied":false' \
+				"\"version\":\"$(z2_json_escape "$(_zu_current_presets_version)")\""
+			return "$_zu_rc"
+		fi
+		if [ "$_zu_reason" = presets_update ]; then
+			_zu_applied=true
+			_zu_state=applied
 		fi
 	fi
-
+	rm -rf "$_zu_p_tmp"
 	if [ "$_zu_p_json" -eq 1 ]; then
-		printf '{"ok":true,"version":"%s","presets_count":%s,"sha256":"%s","applied":%s}\n' \
-			"$(z2_json_escape "$_zu_new_ver")" \
-			"$_zu_pcount" \
-			"$_zu_actual_hash" \
-			"$_zu_applied"
+		printf '{"ok":true,"state":"%s","version":"%s","presets_count":%s,"sha256":"%s","applied":%s}\n' \
+			"$_zu_state" "$(z2_json_escape "$_zu_new_ver")" "$_zu_pcount" "$_zu_actual_hash" "$_zu_applied"
+	else
+		printf 'presets: %s version=%s presets_count=%s sha256=%s\n' \
+			"$_zu_state" "$_zu_new_ver" "$_zu_pcount" "$_zu_actual_hash"
+	fi
+}
+
+z2_update_due() {
+	[ "$(z2_uci_get updates auto_update_lists 0)" = 1 ] || return 0
+	_zu_interval="$(z2_uci_get updates auto_update_interval 24)"
+	_z2_valid_update_interval "$_zu_interval" || return 1
+	_zu_now="$(date +%s)" || return 1
+	_zu_stamp="$Z2_RUN_DIR/update.last"
+	_zu_last="$(cat "$_zu_stamp" 2>/dev/null || echo 0)"
+	if z2_is_uint "$_zu_last" && [ "$_zu_last" -le "$_zu_now" ] &&
+	   [ $((_zu_now - _zu_last)) -lt $((_zu_interval * 3600)) ]; then
 		return 0
 	fi
-	printf 'presets updated: version=%s presets_count=%s sha256=%s applied=%s\n' \
-		"$_zu_new_ver" "$_zu_pcount" "$_zu_actual_hash" "$_zu_applied"
-	return 0
+	z2_update_presets || return 1
+	printf '%s\n' "$_zu_now" > "$_zu_stamp.tmp" && mv "$_zu_stamp.tmp" "$_zu_stamp"
 }
 
 z2_update_cron_sync() {
 	_zu_cs_en="$(z2_uci_get updates auto_update_lists 0)"
-	_zu_cs_raw="$(z2_uci_get updates auto_update_interval 24)"
-	if z2_is_uint "$_zu_cs_raw" && [ "$_zu_cs_raw" -ge 1 ] && [ "$_zu_cs_raw" -le 168 ]; then
-		_zu_cs_interval="$_zu_cs_raw"
-	else
-		_zu_cs_interval=24
-	fi
-
 	_zu_cs_dir="${Z2_CRONTAB_FILE%/*}"
 	if [ "$_zu_cs_dir" = "$Z2_CRONTAB_FILE" ] || [ -z "$_zu_cs_dir" ]; then
 		_zu_cs_dir="."
@@ -980,7 +961,8 @@ z2_update_cron_sync() {
 	fi
 	_zu_cs_tmp="$_zu_cs_tmp_base/crontab.z2upd.tmp.$$"
 
-	if [ -r "$Z2_CRONTAB_FILE" ]; then
+	if [ -e "$Z2_CRONTAB_FILE" ]; then
+		[ -r "$Z2_CRONTAB_FILE" ] || return 1
 		Z2_UPD_TAG="$Z2_UPDATE_CRON_MARKER" awk '
 			index($0, ENVIRON["Z2_UPD_TAG"]) == 0 { print }
 		' "$Z2_CRONTAB_FILE" > "$_zu_cs_tmp" || { rm -f "$_zu_cs_tmp"; return 1; }
@@ -989,13 +971,8 @@ z2_update_cron_sync() {
 	fi
 
 	if [ "$_zu_cs_en" = "1" ]; then
-		if [ "$_zu_cs_interval" -ge 24 ]; then
-			_zu_cs_sched="15 4 * * *"
-		else
-			_zu_cs_sched="15 */${_zu_cs_interval} * * *"
-		fi
-		printf '%s /usr/bin/zapret2-ctl update presets --json >/dev/null 2>&1 %s\n' \
-			"$_zu_cs_sched" "$Z2_UPDATE_CRON_MARKER" >> "$_zu_cs_tmp" || { rm -f "$_zu_cs_tmp"; return 1; }
+		printf '15 * * * * /usr/bin/zapret2-ctl update due >/dev/null 2>&1 %s\n' \
+			"$Z2_UPDATE_CRON_MARKER" >> "$_zu_cs_tmp" || { rm -f "$_zu_cs_tmp"; return 1; }
 	fi
 
 	if [ -f "$Z2_CRONTAB_FILE" ] && _zu_files_equal "$Z2_CRONTAB_FILE" "$_zu_cs_tmp"; then
@@ -1012,7 +989,7 @@ z2_update_cron_sync() {
 	rm -f "$_zu_cs_tmp"
 
 	if [ "$Z2_CRONTAB_FILE" = "/etc/crontabs/root" ] && [ -x "$Z2_CRON_INIT" ]; then
-		"$Z2_CRON_INIT" reload >/dev/null 2>&1 || true
+		"$Z2_CRON_INIT" reload >/dev/null 2>&1 || return 1
 	fi
 	return 0
 }

@@ -71,6 +71,14 @@ return view.extend({
 		var activeScope = 'user';
 		var currentListRes = initialListRes || {};
 		var listReqId = 0;
+		var drafts = Object.create(null);
+		var pending = Object.create(null);
+		window.addEventListener('beforeunload', function(ev) {
+			if (Object.keys(drafts).length) {
+				ev.preventDefault();
+				ev.returnValue = '';
+			}
+		});
 		var devicesState = initialDevices || {};
 
 		/* ---------- 1. Check Domain Card ---------- */
@@ -260,8 +268,10 @@ return view.extend({
 			for (var i = 0; i < listsMeta.length; i++) {
 				var name = listsMeta[i].name;
 				var btn = listTabButtons[name];
-				if (btn)
+				if (btn) {
 					btn.classList.toggle('is-active', name === activeList);
+					btn.setAttribute('aria-selected', String(name === activeList));
+				}
 			}
 			for (var j = 0; j < scopes.length; j++) {
 				var sid = scopes[j].id;
@@ -296,23 +306,44 @@ return view.extend({
 			}, function(err) {
 				if (reqId !== listReqId)
 					return;
-				listMetaLabel.textContent = '—';
-				dom.content(listEditorBox, E('div', { 'class': 'z2-inline-result is-err' }, [
-					E('strong', {}, _('Failed to load list: ')),
-					String(err && err.message ? err.message : err)
-				]));
+				renderListEditor({ error: err && err.message || String(err) });
 			});
 		}
 
 		function renderListEditor(res) {
 			res = res || {};
-			if (res.ok === false || res.error) {
+			var name = activeList;
+			var generation = listReqId;
+			if (res.ok !== true || res.error || typeof res.content !== 'string' ||
+			    res.name !== name || res.scope !== activeScope || typeof res.truncated !== 'boolean' ||
+			    (activeScope === 'user' && !res.revision)) {
 				listMetaLabel.textContent = '—';
 				dom.content(listEditorBox, E('div', { 'class': 'z2-inline-result is-err' }, [
 					E('strong', {}, _('Failed to load list: ')),
-					String(api.extractError(res))
+					String(api.extractError(res)) + ' ',
+					E('button', { 'type': 'button', 'class': 'btn cbi-button', 'click': loadActiveList }, _('Retry'))
 				]));
 				return;
+			}
+
+			function bindDraft(field, initial) {
+				var draft = drafts[name];
+				field.value = draft ? draft.value : initial;
+				field.addEventListener('input', function() {
+					// While saving, even a return to the initial text is a new edit.
+					if (field.value === initial && !pending[name])
+						delete drafts[name];
+					else
+						drafts[name] = { value: field.value, revision: draft ? draft.revision : res.revision };
+				});
+			}
+
+			function saved(sent) {
+				if (drafts[name] === sent)
+					delete drafts[name];
+				refreshListStats();
+				if (name === activeList && activeScope === 'user')
+					return loadActiveList();
 			}
 
 			var linesCount = res.lines != null ? Number(res.lines) : 0;
@@ -335,7 +366,8 @@ return view.extend({
 						? _('One IPv4/IPv6 address or CIDR per line...')
 						: _('One domain per line (prefix with ^ for exact match)...')
 				});
-				textarea.value = content;
+				textarea.setAttribute('aria-label', findListMeta(name).label);
+				bindDraft(textarea, content);
 				textarea.disabled = isReadonly;
 
 				var cleanBtn = E('button', {
@@ -363,7 +395,7 @@ return view.extend({
 					cleanBtn.disabled = dis;
 					saveBtn.disabled = dis;
 					saveApplyBtn.disabled = dis;
-					textarea.disabled = dis;
+
 				}
 
 				function showEditorResult(kind, text) {
@@ -374,59 +406,61 @@ return view.extend({
 				cleanBtn.addEventListener('click', function() {
 					var cleaned = api.cleanDomainLines(textarea.value, isIp);
 					textarea.value = cleaned.text;
+					textarea.dispatchEvent(new Event('input'));
 					api.notifySuccess(_('Cleaned: %d kept, %d removed').format(cleaned.count, cleaned.removed));
 				});
 
 				function performSave(andApply) {
-					var targetList = activeList;
+					if (pending[name] || generation !== listReqId || isReadonly)
+						return;
+					var sent = drafts[name];
+					var revision = sent ? sent.revision : res.revision;
+					var raw = textarea.value;
+					pending[name] = true;
 					setEditorBusy(true);
 					if (andApply)
 						saveApplyBtn.textContent = _('Applying...');
 					else
 						saveBtn.textContent = _('Saving...');
-
-					api.listUpdate(targetList, 'replace', textarea.value).then(function(upd) {
-						upd = upd || {};
-						if (!upd.ok) {
-							var errMsg = api.extractError(upd);
-							showEditorResult('err', _('Failed to save list: %s').format(errMsg));
-							api.notifyError(_('Failed to save list: %s').format(errMsg));
-							return null;
+					api.listUpdate(name, 'replace', raw, revision, andApply).then(function(upd) {
+						if (!upd || !upd.ok) {
+							if (upd && upd.rolled_back)
+								throw new Error(_('Changes rolled back'));
+							throw new Error(api.extractError(upd));
 						}
-						var savedLines = upd.lines != null ? Number(upd.lines) : (upd.count != null ? Number(upd.count) : 0);
-						if (!andApply) {
-							api.notifySuccess(_('Saved %s (%d lines).').format(targetList, savedLines));
-							return Promise.all([refreshListStats(), loadActiveList()]);
-						}
-						return api.apply('lists').then(function(ap) {
-							ap = ap || {};
-							if (ap.ok) {
-								api.notifySuccess(_('Saved %s (%d lines) and applied changes.').format(targetList, savedLines));
-							} else if (ap.rolled_back) {
-								api.notifyWarning(_('List saved, but apply failed and was rolled back: %s').format(api.extractError(ap)));
-							} else {
-								api.notifyError(_('List saved, but apply failed: %s').format(api.extractError(ap)));
-							}
-							return Promise.all([refreshListStats(), loadActiveList()]);
-						});
-					}, function(err) {
-						var msg = err && err.message ? err.message : String(err);
-						showEditorResult('err', _('Failed to save list: %s').format(msg));
-						api.notifyError(_('Failed to save list: %s').format(msg));
+						if (drafts[name] !== sent && drafts[name] && upd.revision)
+							drafts[name].revision = upd.revision;
+						api.notifySuccess(andApply ? _('List saved and applied.') :
+							_('Saved %s (%d lines).').format(name, Number(upd.lines) || 0));
+						return saved(sent);
+					}).catch(function(err) {
+						var msg = _('Failed to save list: %s').format(api.extractError(err));
+						showEditorResult('err', msg);
+						api.notifyError(msg);
 					}).finally(function() {
+						delete pending[name];
 						saveBtn.textContent = _('Save list');
 						saveApplyBtn.textContent = _('Save & Apply');
-						if (activeList === targetList && activeScope === 'user')
-							setEditorBusy(false);
+						setEditorBusy(false);
 					});
 				}
 
 				saveBtn.addEventListener('click', function() { performSave(false); });
 				saveApplyBtn.addEventListener('click', function() { performSave(true); });
 
+				var reloadBtn = E('button', {
+					'type': 'button', 'class': 'btn cbi-button',
+					'click': function() {
+						if (pending[name] || (drafts[name] && !window.confirm(_('Discard this draft and reload the list?'))))
+							return;
+						delete drafts[name];
+						loadActiveList();
+					}
+				}, _('Reload'));
+
 				dom.content(listEditorBox, [
 					textarea,
-					E('div', { 'class': 'z2-btn-row' }, [cleanBtn, saveBtn, saveApplyBtn]),
+					E('div', { 'class': 'z2-btn-row' }, [cleanBtn, saveBtn, saveApplyBtn, reloadBtn]),
 					editorStatus
 				]);
 				return;
@@ -487,6 +521,8 @@ return view.extend({
 						? _('Enter IPv4/IPv6 addresses or CIDRs to add or remove (one per line)...')
 						: _('Enter domains to add or remove (one per line)...')
 				});
+				batchTa.setAttribute('aria-label', _('Quick Edit (large user list)'));
+				bindDraft(batchTa, '');
 				batchTa.disabled = isReadonly;
 
 				var addBtn = E('button', {
@@ -508,7 +544,8 @@ return view.extend({
 						batchTa.focus();
 						return;
 					}
-					var targetList = activeList;
+					var targetList = name;
+					var sent = drafts[name];
 					addBtn.disabled = true;
 					rmBtn.disabled = true;
 					batchTa.disabled = true;
@@ -525,7 +562,7 @@ return view.extend({
 							api.notifySuccess(_('Added %d entries to %s.').format(n, targetList));
 						else
 							api.notifySuccess(_('Removed %d entries from %s.').format(n, targetList));
-						return Promise.all([refreshListStats(), loadActiveList()]);
+						return saved(sent);
 					}, function(err) {
 						api.notifyError(_('Update failed: %s').format(err && err.message ? err.message : String(err)));
 					}).finally(function() {
@@ -646,6 +683,15 @@ return view.extend({
 			});
 		}
 
+		function notifyDeviceState(res) {
+			if (res.state === 'deferred')
+				api.notifyWarning(_('Saved for the next service start.'));
+			else if (res.state === 'applied')
+				api.notifySuccess(_('Rules updated for new connections. Existing connections may keep their previous behavior.'));
+			else
+				api.notifyWarning(_('Rule changes have not been verified.'));
+		}
+
 		function doDeviceAction(action, target, btnEl) {
 			if (isReadonly || !target)
 				return;
@@ -657,10 +703,7 @@ return view.extend({
 					api.notifyError(_('Device update failed: %s').format(api.extractError(res)));
 					return null;
 				}
-				if (action === 'exclude')
-					api.notifySuccess(_('Excluded %s. nftables was updated live.').format(target));
-				else
-					api.notifySuccess(_('Included %s. nftables was updated live.').format(target));
+				notifyDeviceState(res);
 				return reloadDevices();
 			}, function(err) {
 				api.notifyError(_('Device update failed: %s').format(err && err.message ? err.message : String(err)));
@@ -737,7 +780,9 @@ return view.extend({
 
 					var actionBtns = [];
 					if (ip) {
-						if (dev.excluded_by_ip) {
+						if (dev.ip_rule && dev.ip_rule.indexOf('/') !== -1) {
+							actionBtns.push(E('span', { 'class': 'z2-muted' }, _('Excluded by subnet %s').format(dev.ip_rule)));
+						} else if (dev.excluded_by_ip) {
 							actionBtns.push(E('button', {
 								'type': 'button',
 								'class': 'btn cbi-button',
@@ -815,7 +860,7 @@ return view.extend({
 					return null;
 				}
 				manualDevInput.value = '';
-				api.notifySuccess(_('Excluded %s. nftables was updated live.').format(target));
+				notifyDeviceState(res);
 				return reloadDevices();
 			}, function(err) {
 				api.notifyError(_('Exclude failed: %s').format(err && err.message ? err.message : String(err)));
@@ -840,7 +885,7 @@ return view.extend({
 				E('div', {}, [
 					E('h3', { 'class': 'z2-card-title' }, _('LAN Device Exclusions')),
 					E('p', { 'class': 'z2-card-sub' },
-						_('Bypass zapret2 for specific LAN devices by IPv4, CIDR, or MAC address. Changes update nftables live.'))
+						_('Bypass zapret2 for specific LAN devices by IPv4, CIDR, or MAC address.'))
 				]),
 				E('div', { 'class': 'z2-btn-row' }, [refreshDevBtn])
 			]),

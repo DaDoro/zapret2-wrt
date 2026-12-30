@@ -231,6 +231,43 @@ def _sandbox_bootstrap_lines(work_dir: str = "/tmp/z2_m5") -> list[str]:
     ]
 
 
+def _tester_service() -> list[str]:
+    """Model init, pidof, NFQUEUE and actual nft output as one running state."""
+    return [
+        'export Z2_NFQUEUE_PROC="$WORK/queue"',
+        'export Z2_TEST_GGC_DISCOVER=0',
+        'touch "$Z2_NFQUEUE_PROC"',
+        """cat > "$WORK/mockbin/pidof" <<'EOF'
+#!/bin/sh
+[ "$1" = nfqws2 ] && cat "$WORK/service.pid"
+EOF
+cat > "$WORK/mockbin/nft" <<'EOF'
+#!/bin/sh
+test -e "$WORK/service.pid" || exit 1
+test ! -e "$WORK/no_rules" || exit 0
+echo 'tcp dport 443 ct original packets 1 counter packets 12 bytes 800 queue flags bypass to 200 comment "z2_tcp_out"'
+echo 'udp dport 443 ct original packets 1 counter packets 8 bytes 200 queue num 200 bypass comment "z2_udp_out"'
+EOF
+cat > "$Z2_INIT_SCRIPT" <<'EOF'
+#!/bin/sh
+echo "$1" >> "$WORK/service.log"
+if [ "$1" = stop ] && [ -f "$WORK/fail_stop" ]; then exit 1; fi
+if [ "$1" = restart ] && [ -f "$WORK/fail_restart" ]; then exit 1; fi
+if [ -f "$WORK/service.pid" ]; then kill "$(cat "$WORK/service.pid")"; fi
+rm -f "$WORK/service.pid"
+: > "$Z2_NFQUEUE_PROC"
+if [ "$1" = restart ]; then
+    sleep 120 </dev/null >/dev/null 2>&1 &
+    echo "$!" > "$WORK/service.pid"
+    echo '200 1234 0 2 65535 0 0 1 1' > "$Z2_NFQUEUE_PROC"
+fi
+exit 0
+EOF
+export WORK
+chmod +x "$WORK/mockbin/pidof" "$WORK/mockbin/nft" "$Z2_INIT_SCRIPT" """,
+    ]
+
+
 def test_m5_syntax_check() -> None:
     """All M5 shell scripts pass BusyBox ash sh -n syntax checks."""
     mounts = {
@@ -285,18 +322,12 @@ def test_strategy_tester_sync_restore_and_hooks() -> None:
             '  *) echo "fail 0 300 timeout" ;;\n'
             'esac\n'
         )
-        mock_init = (
-            "#!/bin/sh\n"
-            'printf "%s:%s\\n" "${1:-}" "${Z2_SUPPRESS_INIT_EVENT:-0}" >> "$Z2_RUN_DIR/init_calls.log"\n'
-            "exit 0\n"
-        )
         mock_nfqws2 = "#!/bin/sh\nexit 0\n"
         mock_hook = (
             "#!/bin/sh\n"
             'printf "%s|%s\\n" "${Z2_EVENT:-}" "${Z2_REASON:-}" >> "$Z2_RUN_DIR/events.log"\n'
         )
         _write_lf(tmp_dir / "probe", mock_probe)
-        _write_lf(tmp_dir / "init_script", mock_init)
         _write_lf(tmp_dir / "nfqws2", mock_nfqws2)
         _write_lf(tmp_dir / "10-events.sh", mock_hook)
 
@@ -315,11 +346,11 @@ def test_strategy_tester_sync_restore_and_hooks() -> None:
                 'cp /ro/tmp/general_ALT13.preset "$Z2_ETC_DIR/presets/general_ALT13.preset"',
                 'cp /ro/tmp/targets.txt "$Z2_ETC_DIR/targets.txt"',
                 'cp /ro/tmp/probe "$WORK/mockbin/probe"',
-                'cp /ro/tmp/init_script "$Z2_INIT_SCRIPT"',
                 'cp /ro/tmp/nfqws2 "$Z2_NFQWS2"',
                 'cp /ro/tmp/10-events.sh "$Z2_ETC_DIR/hooks.d/10-events.sh"',
-                'chmod +x "$WORK/mockbin/probe" "$Z2_INIT_SCRIPT" "$Z2_NFQWS2" "$Z2_ETC_DIR/hooks.d/10-events.sh"',
+                'chmod +x "$WORK/mockbin/probe" "$Z2_NFQWS2" "$Z2_ETC_DIR/hooks.d/10-events.sh"',
                 'export Z2_TEST_PROBE_CMD="$WORK/mockbin/probe"',
+                *_tester_service(),
                 'echo "@@TEST_RESULT@@"',
                 'sh "$Z2_CTL" test start --mode quick --timeout 3 --json',
                 'echo "@@REPORT@@"',
@@ -330,6 +361,11 @@ def test_strategy_tester_sync_restore_and_hooks() -> None:
                 'cat "$Z2_RUN_DIR/events.log"',
                 'echo "@@LOCK_EXISTS@@"',
                 'test -e "$Z2_JOBS_DIR/test.lock" && echo YES || echo NO',
+                'echo "@@APPLIED@@"',
+                'if sh "$Z2_CTL" test apply general; then exit 1; fi',
+                'if sh "$Z2_CTL" test apply general_ALT13 disabled; then exit 1; fi',
+                'sh "$Z2_CTL" test apply general_ALT13',
+                'cat "$Z2_UCI_FILE"',
             ]
         )
         proc = _run_sh_script(script, mounts=mounts)
@@ -368,6 +404,8 @@ def test_strategy_tester_sync_restore_and_hooks() -> None:
             assert forbidden not in events, f"unexpected intermediate event emitted: {events}"
 
         assert sec["LOCK_EXISTS"].strip() == "NO"
+        assert "option preset 'general_ALT13'" in sec["APPLIED"]
+        assert "option youtube_ws 'ws-disorder'" in sec["APPLIED"]
 
 
 def test_strategy_tester_locking_and_cancel() -> None:
@@ -390,10 +428,8 @@ def test_strategy_tester_locking_and_cancel() -> None:
             ),
         )
         slow_probe = "#!/bin/sh\nsleep 1\necho 'ok 200 100 ok'\n"
-        mock_init = "#!/bin/sh\nexit 0\n"
         mock_nfqws2 = "#!/bin/sh\nexit 0\n"
         _write_lf(tmp_dir / "probe", slow_probe)
-        _write_lf(tmp_dir / "init_script", mock_init)
         _write_lf(tmp_dir / "nfqws2", mock_nfqws2)
 
         mounts = {
@@ -411,12 +447,15 @@ def test_strategy_tester_locking_and_cancel() -> None:
                 'cp /ro/tmp/general_ALT13.preset "$Z2_ETC_DIR/presets/general_ALT13.preset"',
                 'cp /ro/tmp/targets.txt "$Z2_ETC_DIR/targets.txt"',
                 'cp /ro/tmp/probe "$WORK/mockbin/probe"',
-                'cp /ro/tmp/init_script "$Z2_INIT_SCRIPT"',
                 'cp /ro/tmp/nfqws2 "$Z2_NFQWS2"',
-                'chmod +x "$WORK/mockbin/probe" "$Z2_INIT_SCRIPT" "$Z2_NFQWS2"',
+                'chmod +x "$WORK/mockbin/probe" "$Z2_NFQWS2"',
                 'export Z2_TEST_PROBE_CMD="$WORK/mockbin/probe"',
+                *_tester_service(),
                 'echo "@@BG_START@@"',
                 'sh "$Z2_CTL" test start --mode quick --timeout 3 --bg --json',
+                # Cancel during measurement, after the first actual stop. When
+                # cancelled before this point no restoration is necessary.
+                'until [ -s "$WORK/service.log" ]; do sleep 0.1; done',
                 'echo "@@SECOND_START_RC@@"',
                 'second_rc=0',
                 'second_out="$(sh "$Z2_CTL" test start --mode quick --timeout 3 --json 2>&1)" || second_rc=$?',
@@ -493,10 +532,8 @@ def test_strategy_tester_youtube_and_custom_modes() -> None:
         _write_lf(tmp_dir / "bad_semi_space.txt", "; rm -rf /\njavascript:alert(1)\n")
 
         mock_probe = "#!/bin/sh\necho 'ok 200 50 ok'\n"
-        mock_init = "#!/bin/sh\nexit 0\n"
         mock_nfqws2 = "#!/bin/sh\nexit 0\n"
         _write_lf(tmp_dir / "probe", mock_probe)
-        _write_lf(tmp_dir / "init_script", mock_init)
         _write_lf(tmp_dir / "nfqws2", mock_nfqws2)
 
         mounts = {
@@ -512,12 +549,13 @@ def test_strategy_tester_youtube_and_custom_modes() -> None:
                 'cp /ro/tmp/uci "$Z2_UCI_FILE"',
                 'cp /ro/tmp/general.preset "$Z2_ETC_DIR/presets/general.preset"',
                 'cp /ro/tmp/probe "$WORK/mockbin/probe"',
-                'cp /ro/tmp/init_script "$Z2_INIT_SCRIPT"',
                 'cp /ro/tmp/nfqws2 "$Z2_NFQWS2"',
-                'chmod +x "$WORK/mockbin/probe" "$Z2_INIT_SCRIPT" "$Z2_NFQWS2"',
+                'chmod +x "$WORK/mockbin/probe" "$Z2_NFQWS2"',
                 'export Z2_TEST_PROBE_CMD="$WORK/mockbin/probe"',
+                *_tester_service(),
                 'echo "@@YOUTUBE_RES@@"',
                 'sh "$Z2_CTL" test start --mode youtube --timeout 3 --json',
+                '"$Z2_INIT_SCRIPT" restart',
                 'echo "@@CUSTOM_RES@@"',
                 'sh "$Z2_CTL" test start --mode custom --scope current --targets-file /ro/tmp/custom_targets.txt --timeout 3 --json',
                 'echo "@@CUSTOM_ONLY_BAD_RC@@"',
@@ -537,13 +575,18 @@ def test_strategy_tester_youtube_and_custom_modes() -> None:
 
         yt = json.loads(sec["YOUTUBE_RES"])
         assert yt["state"] == "completed"
+        assert yt["best_strategy"] == ""  # tied with unfiltered baseline
         ws_variants = {r["youtube_ws"] for r in yt["results"] if not r["is_baseline"]}
         assert {"disabled", "ws-disorder", "ws-disorder2", "ws-fake"}.issubset(ws_variants)
 
         cust = json.loads(sec["CUSTOM_RES"])
         assert cust["state"] == "completed"
         assert cust["total_targets"] == 30
-        base_row = next(r for r in cust["results"] if r["is_baseline"])
+        assert cust["restored"] is None
+        assert cust["initial_score"] == 30
+        assert len(cust["results"]) == 1
+        base_row = cust["results"][0]
+        assert not base_row["is_baseline"]
         assert len(base_row["targets"]) == 30
         urls = [t["url"] for t in base_row["targets"]]
         assert all(u.startswith("https://t") and u.endswith(".example.com") for u in urls)
@@ -685,18 +728,18 @@ def test_updater_check_install_security_and_cron() -> None:
                 'MOCK_REPO_DIR=/ro/tmp/repo_good sh "$Z2_CTL" update check --url https://mock.local --json',
                 # 3. Wrong SHA-256 rejection
                 'echo "@@BAD_HASH@@"',
-                'MOCK_REPO_DIR=/ro/tmp/repo_badhash sh "$Z2_CTL" update presets --url https://mock.local --no-apply --json',
+                'rc=0; MOCK_REPO_DIR=/ro/tmp/repo_badhash sh "$Z2_CTL" update presets --url https://mock.local --no-apply --json || rc=$?; test "$rc" = 1',
                 'echo "@@PRESET_AFTER_BAD_HASH@@"',
                 'grep "^--comment=" "$Z2_ETC_DIR/presets/general.preset"',
                 # 4. Path traversal rejection
                 'echo "@@BAD_TRAV@@"',
-                'MOCK_REPO_DIR=/ro/tmp/repo_trav sh "$Z2_CTL" update presets --url https://mock.local --no-apply --json',
+                'rc=0; MOCK_REPO_DIR=/ro/tmp/repo_trav sh "$Z2_CTL" update presets --url https://mock.local --no-apply --json || rc=$?; test "$rc" = 1',
                 # 5. Symlink rejection
                 'echo "@@BAD_SYM@@"',
-                'MOCK_REPO_DIR=/ro/tmp/repo_sym sh "$Z2_CTL" update presets --url https://mock.local --no-apply --json',
+                'rc=0; MOCK_REPO_DIR=/ro/tmp/repo_sym sh "$Z2_CTL" update presets --url https://mock.local --no-apply --json || rc=$?; test "$rc" = 1',
                 # 6. Validation failure -> rollback
                 'echo "@@VAL_FAIL_ROLLBACK@@"',
-                'FAIL_DRY_RUN=1 MOCK_REPO_DIR=/ro/tmp/repo_good sh "$Z2_CTL" update presets --url https://mock.local --no-apply --json',
+                'FAIL_DRY_RUN=1 MOCK_REPO_DIR=/ro/tmp/repo_good sh "$Z2_CTL" update presets --url https://mock.local --no-apply --json || test $? = 1',
                 'echo "@@PRESET_AFTER_ROLLBACK@@"',
                 'grep "^--comment=" "$Z2_ETC_DIR/presets/general.preset"',
                 # 7. Valid update installs and preserves user list
@@ -753,7 +796,8 @@ def test_updater_check_install_security_and_cron() -> None:
 
         rb = json.loads(sec["VAL_FAIL_ROLLBACK"])
         assert rb["ok"] is False
-        assert rb["rolled_back"] is True
+        assert rb["rolled_back"] is False
+        assert rb["state"] == "rejected"
         assert sec["PRESET_AFTER_ROLLBACK"].strip() == "--comment=orig"
 
         good = json.loads(sec["GOOD_UPDATE"])
@@ -771,7 +815,7 @@ def test_updater_check_install_security_and_cron() -> None:
         assert "0 4 * * * /usr/bin/other" in cron_on
         upd_lines = [ln for ln in cron_on if "# zapret2-wrt-autoupdate" in ln]
         assert len(upd_lines) == 1
-        assert "update presets --json" in upd_lines[0]
+        assert "update due" in upd_lines[0]
 
         cron_off = sec["CRON_OFF"].splitlines()
         assert cron_off == ["0 4 * * * /usr/bin/other"]
@@ -1074,7 +1118,6 @@ def test_strategy_tester_googlevideo_tiebreak() -> None:
             '  *) echo "fail 0 900 timeout" ;;\n'
             "esac\n",
         )
-        _write_lf(tmp_dir / "init_script", "#!/bin/sh\nexit 0\n")
         _write_lf(tmp_dir / "nfqws2", "#!/bin/sh\nexit 0\n")
 
         mounts = {
@@ -1093,10 +1136,10 @@ def test_strategy_tester_googlevideo_tiebreak() -> None:
                 'cp /ro/tmp/targets_yt.txt "$Z2_ETC_DIR/targets.txt"',
                 'cp /ro/tmp/probe_tie "$WORK/mockbin/probe_tie"',
                 'cp /ro/tmp/probe_score "$WORK/mockbin/probe_score"',
-                'cp /ro/tmp/init_script "$Z2_INIT_SCRIPT"',
                 'cp /ro/tmp/nfqws2 "$Z2_NFQWS2"',
-                'chmod +x "$WORK/mockbin/probe_tie" "$WORK/mockbin/probe_score" "$Z2_INIT_SCRIPT" "$Z2_NFQWS2"',
+                'chmod +x "$WORK/mockbin/probe_tie" "$WORK/mockbin/probe_score" "$Z2_NFQWS2"',
                 # Case 1: Tie on YouTube targets -> ALT13 (has [profile:Googlevideo]) beats faster ALT4
+                *_tester_service(),
                 'echo "@@YT_TIE@@"',
                 'Z2_TEST_PROBE_CMD="$WORK/mockbin/probe_tie" sh "$Z2_CTL" test start --mode quick --timeout 3 --json',
                 # Case 2: Tie on non-YouTube custom targets -> faster ALT4 wins
@@ -1136,3 +1179,262 @@ def test_strategy_tester_googlevideo_tiebreak() -> None:
             ("general_ALT13", 2),
             ("baseline", 0),
         ]
+
+
+def _run_tester_scenario(script: str) -> dict[str, str]:
+    with tempfile.TemporaryDirectory(prefix="z2_test_failure_") as tmp_str:
+        tmp_dir = Path(tmp_str)
+        _write_lf(tmp_dir / "uci", _make_uci_config(mode="preset", preset="general"))
+        _write_lf(tmp_dir / "general.preset", _make_preset("general", "General"))
+        _write_lf(tmp_dir / "general_ALT13.preset", _make_preset("general_ALT13", "General ALT13"))
+        mounts = {
+            LIB_DIR: ("/ro/lib", "ro"),
+            CTL_PATH: ("/ro/ctl", "ro"),
+            RPCD_PATH: ("/ro/rpcd", "ro"),
+            tmp_dir: ("/ro/tmp", "ro"),
+        }
+        prepare = "\n".join(["set -eu", *_sandbox_bootstrap_lines(), *_tester_service()])
+        proc = _run_sh_script(prepare + r"""
+cp /ro/tmp/uci "$Z2_UCI_FILE"
+cp /ro/tmp/*.preset "$WORK/share/presets/"
+echo 'T1 = "https://t1.example.test"' > "$Z2_ETC_DIR/targets.txt"
+printf '#!/bin/sh\nexit 0\n' > "$Z2_NFQWS2"
+chmod +x "$Z2_NFQWS2"
+export Z2_TEST_PROBE_CMD="$WORK/probe"
+cat > "$WORK/probe" <<'EOF'
+#!/bin/sh
+echo "$3" >> "$WORK/probed"
+if [ "$3" = baseline ]; then echo "fail 0 40 timeout"; else echo "ok 200 30 ok"; fi
+EOF
+chmod +x "$WORK/probe"
+ctl() { sh "$Z2_CTL" "$@"; }
+ctl render
+cp "$Z2_RUN_DIR/ports.env" "$WORK/original"
+""" + script + r"""
+cmp "$Z2_RUN_DIR/ports.env" "$WORK/original"
+cmp "$Z2_UCI_FILE" /ro/tmp/uci
+""", mounts=mounts)
+        assert proc.returncode == 0, f"{proc.stdout}\n{proc.stderr}"
+        return _extract_sections(proc.stdout)
+
+
+def test_tester_rejects_failed_launch_and_restoration() -> None:
+    results = _run_tester_scenario("""
+touch "$WORK/fail_stop"
+echo "@@STOP@@"
+if ctl test start --json; then exit 1; fi
+test ! -f "$WORK/probed"
+rm "$WORK/fail_stop"
+touch "$WORK/fail_restart"
+echo "@@LAUNCH@@"
+if ctl test start --json; then exit 1; fi
+test "$(cat "$WORK/probed")" = baseline
+rm "$WORK/fail_restart"
+"$Z2_INIT_SCRIPT" restart
+touch "$WORK/fail_restart"
+echo "@@RESTORE@@"
+if ctl test start --json; then exit 1; fi
+""")
+    stop = json.loads(results["STOP"])
+    assert stop["error"] == "stop_failed" and stop["restored"] is False
+    launch = json.loads(results["LAUNCH"])
+    assert launch["error"] == "restart_failed" and launch["restored"] is True
+    assert launch["best_strategy"] == ""
+    assert not any(row["valid"] and not row["is_baseline"] for row in launch["results"])
+    restore = json.loads(results["RESTORE"])
+    assert restore["state"] == "error" and restore["restore_error"] == "restart_failed"
+    assert restore["restored"] is False and restore["best_strategy"] == ""
+
+
+def test_tester_isolation_and_killed_worker_recovery() -> None:
+    results = _run_tester_scenario(r"""
+"$Z2_INIT_SCRIPT" restart
+cat > "$WORK/probe" <<'EOF'
+#!/bin/sh
+if [ "$3" = general_ALT13 ]; then touch "$WORK/measuring"; sleep 3; fi
+echo "ok 200 30 ok"
+EOF
+ctl test start --bg --json > /dev/null
+i=0
+while [ ! -f "$WORK/measuring" ]; do
+    i=$((i + 1))
+    test "$i" -lt 100
+    sleep 0.1
+done
+cmp "$Z2_UCI_FILE" /ro/tmp/uci
+cmp "$Z2_RUN_DIR/ports.env" "$WORK/original"
+ctl watchdog run
+if ctl stop; then exit 1; fi
+if ctl set-toggle preset general_ALT13; then exit 1; fi
+test "$(wc -l < "$WORK/service.log")" -eq 3
+kill -KILL "$(cat "$Z2_JOBS_DIR/test.pid")"
+# No CLI call, watchdog, or LuCI poll to help recovery. The supervisor must
+# restore the original process and publish the failure result by itself.
+i=0
+while [ -d "$Z2_JOBS_DIR/test.lock" ]; do
+    i=$((i + 1))
+    test "$i" -lt 100
+    sleep 0.1
+done
+grep -q worker_lost "$Z2_JOBS_DIR/test.state.json"
+echo "@@STATUS@@"
+ctl test status --json
+test "$(wc -l < "$WORK/service.log")" -eq 4
+test ! -f "$Z2_JOBS_DIR/test.recover"
+test ! -d "$Z2_JOBS_DIR/test.lock"
+""")
+    status = json.loads(results["STATUS"])
+    assert status["state"] == "error" and status["error"] == "worker_lost"
+    assert status["restored"] is True and status["best_strategy"] == ""
+
+
+@pytest.mark.parametrize("phase", ["stop", "candidate"])
+def test_killed_worker_waits_for_inflight_init(phase: str) -> None:
+    """Orphaned init must finish before the supervisor restores the original service."""
+    results = _run_tester_scenario('export SLOW_PHASE=' + phase + '\n' + r"""
+"$Z2_INIT_SCRIPT" restart
+mv "$Z2_INIT_SCRIPT" "$WORK/orig.init"
+cat > "$Z2_INIT_SCRIPT" <<'EOF'
+#!/bin/sh
+case "$1:$Z2_RUN_DIR" in
+    stop:*) phase=stop ;;
+    restart:*/runtime) phase=candidate ;;
+    *) phase=original ;;
+esac
+if [ "$phase" = "$SLOW_PHASE" ]; then
+    touch "$WORK/measuring"
+    sleep 2
+fi
+echo "$phase" >>"$WORK/order"
+exec "$WORK/orig.init" "$1"
+EOF
+chmod +x "$Z2_INIT_SCRIPT"
+ctl test start --bg --json >/dev/null
+i=0
+while [ ! -f "$WORK/measuring" ]; do
+    i=$((i + 1))
+    test "$i" -lt 100
+    sleep 0.1
+done
+kill -KILL "$(cat "$Z2_JOBS_DIR/test.pid")"
+i=0
+while [ -d "$Z2_JOBS_DIR/test.lock" ]; do
+    i=$((i + 1))
+    test "$i" -lt 100
+    sleep 0.1
+done
+echo "@@ORDER@@"
+cat "$WORK/order"
+echo "@@STATUS@@"
+cat "$Z2_JOBS_DIR/test.state.json"
+""")
+    assert results["ORDER"].splitlines()[-2:] == [phase, "original"]
+    status = json.loads(results["STATUS"])
+    assert status["error"] == "worker_lost" and status["restored"] is True
+
+
+def test_current_and_http_transport_criteria() -> None:
+    results = _run_tester_scenario(r"""
+"$Z2_INIT_SCRIPT" restart
+unset Z2_TEST_PROBE_CMD
+echo 'T2 = "https://t2.example.test"' >> "$Z2_ETC_DIR/targets.txt"
+echo 'T3 = "https://t3.example.test"' >> "$Z2_ETC_DIR/targets.txt"
+cat > "$WORK/mockbin/curl" <<'EOF'
+#!/bin/sh
+case "$*" in
+    *t1.example.test*) echo '200 0.01'; exit 28 ;;
+    *t2.example.test*) echo '403 0.01' ;;
+    *t3.example.test*) echo '200 0.01' ;;
+esac
+EOF
+chmod +x "$WORK/mockbin/curl"
+echo "@@CURRENT@@"
+ctl test start --mode current --json
+test "$(wc -l < "$WORK/service.log")" -eq 1
+""")
+    cur = json.loads(results["CURRENT"])
+    assert cur["state"] == "completed" and cur["restored"] is None
+    assert cur["initial_score"] == 1 and cur["best_strategy"] == ""
+    probes = cur["results"][0]["targets"]
+    assert [(t["code"], t["responded"], t["completed"], t["ok"]) for t in probes] == [
+        (200, True, False, False),
+        (403, True, True, False),
+        (200, True, True, True),
+    ]
+
+
+def test_runtime_diagnostics_for_queue_rules_and_pending_uci() -> None:
+    results = _run_tester_scenario(r"""
+"$Z2_INIT_SCRIPT" restart
+cp "$Z2_UCI_FILE" "$WORK/before"
+sed -i 's/general/general_ALT13/g' "$Z2_UCI_FILE"
+echo "@@ACTIVE@@"
+ctl status --json
+mv "$WORK/before" "$Z2_UCI_FILE"
+touch "$WORK/no_rules"
+echo "@@RULES@@"
+ctl status --json
+: > "$Z2_NFQUEUE_PROC"
+echo "@@QUEUE@@"
+ctl status --json
+rm "$Z2_NFQUEUE_PROC"
+echo "@@UNKNOWN@@"
+ctl status --json
+""")
+    active = json.loads(results["ACTIVE"])
+    assert active["strategy"]["id"] == "general" and active["saved"]["pending"]
+    assert active["saved"]["id"] == "general_ALT13"
+    assert active["nfqueue"]["packets_tcp"] == 12 and active["nfqueue"]["packets_udp"] == 8
+    assert active["service"]["respawn_count"] is None
+    rules = json.loads(results["RULES"])
+    assert rules["health"] == "down" and "nft_rules_missing" in rules["issues"]
+    queue = json.loads(results["QUEUE"])
+    assert queue["health"] == "down" and "nfqueue_missing" in queue["issues"]
+    unknown = json.loads(results["UNKNOWN"])
+    assert unknown["health"] == "unknown" and "nfqueue_unavailable" in unknown["issues"]
+    assert unknown["nfqueue"]["queue_dropped"] is None
+
+
+def test_tester_recommendation_requires_successful_comparison() -> None:
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node binary not installed")
+    view_path = REPO_ROOT / "luci-app-zapret2-wrt/htdocs/luci-static/resources/view/zapret2/tester.js"
+    script = r"""
+const assert = require('node:assert/strict');
+const source = require('node:fs').readFileSync(process.argv[1], 'utf8');
+String.prototype.format = function() { return String(this); };
+const E = (tag, attrs, content) => ({
+    tag, attrs, content, style:{}, classList:{add(){}, remove(){}, toggle(){}}
+});
+const view = new Function('view', 'E', '_', 'dom', source)(
+    {extend: obj => obj}, E, key => key, {content: (el, children) => el.content = children}
+);
+view.refs = new Proxy({modeBtns: []}, {
+    get: (obj, key) => (obj[key] ??= E('div'))
+});
+view.expanded = {};
+function buttonCount(node) {
+    if (Array.isArray(node)) return node.reduce((n, it) => n + buttonCount(it), 0);
+    if (!node || !node.tag) return 0;
+    return node.tag === 'button' && /apply/.test(node.attrs.class) ? 1 : buttonCount(node.content);
+}
+function recommend(st, row) {
+    view.updateView({...st, best_strategy: row.id, best_score: row.passed, best_delta: row.delta, results:[row]});
+    const winner = buttonCount(view.refs.winnerBar.content);
+    const rows = buttonCount(view.refs.resultsWrap.content);
+    assert.equal(winner, rows);
+    return winner === 1;
+}
+const state = {state:'completed', mode:'quick', restored:true, baseline_score:1, initial_score:2};
+const row = {mode:'preset', id:'general', valid:true, passed:3, delta:2};
+assert.equal(recommend(state, row), true);
+for (const patch of [{state:'error'}, {state:'cancelled'}, {restored:false}, {mode:'current'},
+                     {initial_score:3}, {initial_score:4}, {baseline_score:3}]) {
+    assert.ok(!recommend({...state, ...patch}, row));
+}
+for (const patch of [{valid:false}, {passed:0}, {delta:-1}, {delta:0}, {mode:'expert', id:'custom'}]) {
+    assert.ok(!recommend(state, {...row, ...patch}));
+}
+"""
+    subprocess.run([node, "-e", script, str(view_path)], check=True)

@@ -204,7 +204,7 @@ def _make_synthetic_bundle(bundle_dir: Path) -> Path:
     """Create a minimal valid Flowseal-style bundle for environments without .cache/bundle."""
     manifest = {
         "schema": 1,
-        "version": "2.0.0-synthetic",
+        "version": "2.0.0-20260101",
         "upstream_version": "2.0.0",
         "upstream_commit": "0000000",
         "presets_count": 1,
@@ -563,6 +563,7 @@ def test_presets_bundle_e2e_with_updater_sh(tmp_path: Path) -> None:
         LIB_DIR: ("/ro/lib", "ro"),
         CTL_PATH: ("/ro/ctl", "ro"),
         release_dir: ("/ro/release", "ro"),
+        bundle_src: ("/ro/bundle", "ro"),
         fixtures_dir: ("/ro/fix", "ro"),
     }
     script = "\n".join(
@@ -574,6 +575,7 @@ def test_presets_bundle_e2e_with_updater_sh(tmp_path: Path) -> None:
             'cp /ro/lib/*.sh "$WORK/share/lib/"',
             'cp /ro/ctl "$WORK/bin/zapret2-ctl"',
             'cp /ro/fix/uci "$WORK/etc/zapret2.uci"',
+            '[ ! -d /ro/bundle/lua ] || cp /ro/bundle/lua/*.lua "$WORK/share/lua/"',
             'cp /ro/fix/stub_fetch "$WORK/mockbin/stub_fetch"',
             'cp /ro/fix/nfqws2 "$WORK/mockbin/nfqws2"',
             'chmod +x "$WORK/bin/zapret2-ctl" "$WORK/mockbin/stub_fetch" "$WORK/mockbin/nfqws2"',
@@ -590,7 +592,7 @@ def test_presets_bundle_e2e_with_updater_sh(tmp_path: Path) -> None:
             '. "$Z2_SHARE_DIR/lib/common.sh"',
             '. "$Z2_SHARE_DIR/lib/updater.sh"',
             'echo "@@UPDATE_JSON@@"',
-            'z2_update_presets --url https://mock.local --no-apply --json',
+            '"$Z2_CTL" update presets --url https://mock.local --no-apply --json',
             'echo "@@INSTALLED_MANIFEST@@"',
             'cat "$Z2_ETC_DIR/presets/manifest.json"',
             'echo "@@INSTALLED_PRESET_COUNT@@"',
@@ -646,22 +648,25 @@ def test_installer_workflows_and_docs(tmp_path: Path) -> None:
     assert "Package manager: apk" in dry_apk
     assert "Architecture:    mipsel_24kc" in dry_apk
     assert "example/zapret2-wrt" in dry_apk
-    assert "SHA256SUMS" in dry_apk
+    assert "/apk/mipsel_24kc/packages.adb" in dry_apk
+    assert "/apk/noarch/packages.adb" in dry_apk
     assert "/etc/apk/keys/zapret2-wrt.rsa.pub" in dry_apk
-    assert "apk add <core.apk>" in dry_apk
+    assert "apk add zapret2-wrt" in dry_apk
     assert "--allow-untrusted" not in dry_apk
     assert "/etc/apk/repositories.d/zapret2-wrt.list" in dry_apk
 
     dry_apk_no_feed = sec["DRY_APK_NO_FEED"]
     assert "Package manager: apk" in dry_apk_no_feed
-    assert "apk add --allow-untrusted" in dry_apk_no_feed
+    assert "--allow-untrusted" not in dry_apk_no_feed
+    assert "SHA256SUMS" in dry_apk_no_feed
     assert "-> /etc/apk/keys/zapret2-wrt.rsa.pub" not in dry_apk_no_feed
 
     dry_opkg = sec["DRY_OPKG"]
     assert "Package manager: opkg" in dry_opkg
     assert "Architecture:    mipsel_24kc" in dry_opkg
     assert "example/zapret2-wrt" in dry_opkg
-    assert "SHA256SUMS" in dry_opkg
+    assert "Packages.sig" in dry_opkg
+    assert "opkg update" in dry_opkg
     assert "opkg install" in dry_opkg
     assert "/etc/opkg/customfeeds.conf" in dry_opkg
 
@@ -804,7 +809,14 @@ def test_seo_mkdocs_banner_and_jsonld() -> None:
     mkdocs_cfg = yaml.safe_load((REPO_ROOT / "mkdocs.yml").read_text("utf-8"))
     assert mkdocs_cfg["site_url"] == "https://dadoro.github.io/zapret2-wrt/"
     nav = mkdocs_cfg["nav"]
-    assert isinstance(nav, list) and len(nav) == 7
+    assert isinstance(nav, list)
+    expected_pages = {
+        "index.md", "install.md", "luci.md", "MIGRATION.md", "INTEGRATION.md",
+        "cli.md", "FAQ.md", "releases/1.0.9-r3.md",
+    }
+    linked = [next(iter(entry.values())) for entry in nav]
+    assert len(linked) == len(set(linked)), "duplicate navigation entry"
+    assert expected_pages.issubset(linked), expected_pages.difference(linked)
     for entry in nav:
         rel_md = next(iter(entry.values()))
         md_text = (REPO_ROOT / "docs" / rel_md).read_text("utf-8")
@@ -819,3 +831,34 @@ def test_seo_mkdocs_banner_and_jsonld() -> None:
     docs_wf = yaml.safe_load((WORKFLOWS_DIR / "docs.yml").read_text("utf-8"))
     assert "mkdocs build --strict" in (WORKFLOWS_DIR / "docs.yml").read_text("utf-8")
     assert isinstance(docs_wf.get("jobs"), dict) and "build" in docs_wf["jobs"]
+
+
+def test_installer_release_channels_and_downgrade_guard() -> None:
+    script = r"""
+set -eu
+sed '/^while \[ "\$#" -gt 0 \]; do/,$d' /ro/install.sh >/tmp/install-lib.sh
+. /tmp/install-lib.sh
+TMPDIR_Z2="$(mktemp -d)"
+fetch_file() {
+    case "$1" in
+      */latest) echo '{"tag_name":"presets-latest"}' >"$2" ;;
+      *) cat >"$2" <<'JSON'
+[
+  { "url": "a", "tag_name": "presets-latest" },
+  { "url": "b", "tag_name": "v1.0.9-r8" },
+  { "url": "c", "tag_name": "v1.0.9-r10" },
+  { "url": "d", "tag_name": "draft-v9" }
+]
+JSON
+      ;;
+    esac
+}
+resolve_release_tag
+[ "$TAG" = v1.0.9-r10 ]
+mkdir -p /usr/share/zapret2-wrt
+echo 1.0.9-r11 > /usr/share/zapret2-wrt/VERSION
+if (resolve_release_tag); then exit 1; fi
+"""
+    result = _run_sh_script(script, mounts={INSTALL_SH: ("/ro/install.sh", "ro")})
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert "downgrade" in result.stderr

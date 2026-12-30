@@ -12,10 +12,10 @@ Z2_MAX_LIST_BYTES="${Z2_MAX_LIST_BYTES:-131072}"
 _zr_tmp_root="${TMPDIR:-/tmp}"
 _zr_work_dir=""
 _zr_input_file=""
-_zr_have_jshn=0
-_zr_jshn_loaded=0
+_zr_locked=0
 
 _zr_cleanup() {
+	[ "$_zr_locked" = 0 ] || z2_lock_release
 	if [ -n "$_zr_work_dir" ] && [ -d "$_zr_work_dir" ]; then
 		rm -rf "$_zr_work_dir" >/dev/null 2>&1 || true
 	fi
@@ -23,9 +23,9 @@ _zr_cleanup() {
 
 _zr_init_workdir() {
 	if [ -z "$_zr_work_dir" ]; then
-		_zr_work_dir="${_zr_tmp_root}/z2_rpcd.$$"
-		mkdir -p "$_zr_work_dir" >/dev/null 2>&1 || return 1
-		trap '_zr_cleanup' EXIT INT TERM
+		_zr_work_dir="$(mktemp -d "$_zr_tmp_root/z2_rpcd.XXXXXX")" || return 1
+		trap '_zr_cleanup' EXIT
+		trap 'exit 1' INT TERM
 	fi
 	return 0
 }
@@ -194,33 +194,14 @@ if (writefile(getenv("ZR_OUT"), dec) == null) exit(1);
 _zr_load_input() {
 	_zr_init_workdir || return 1
 	_zr_input_file="$_zr_work_dir/input.json"
-	cat > "$_zr_input_file" 2>/dev/null || : > "$_zr_input_file"
+	: > "$_zr_work_dir/empty" || return 1
+	cat > "$_zr_input_file" || return 1
+	_zr_size="$(wc -c < "$_zr_input_file")" || return 1
+	[ "$_zr_size" -gt 0 ] && [ "$_zr_size" -le 32768 ] || return 1
 
-	_zr_have_jshn=0
-	_zr_jshn_loaded=0
-	_zr_in_size="$(wc -c < "$_zr_input_file" 2>/dev/null | awk '{ print $1 + 0 }')"
-	_zr_is_uint "$_zr_in_size" || _zr_in_size=0
-
-	if [ "$_zr_in_size" -gt 0 ] && [ "$_zr_in_size" -lt 32768 ] && [ -r /usr/share/libubox/jshn.sh ]; then
-		# shellcheck disable=SC1091
-		if . /usr/share/libubox/jshn.sh >/dev/null 2>&1; then
-			_zr_have_jshn=1
-			_zr_raw_in="$(cat "$_zr_input_file" 2>/dev/null || true)"
-			if [ -n "$_zr_raw_in" ] && json_load "$_zr_raw_in" >/dev/null 2>&1; then
-				_zr_jshn_loaded=1
-			fi
-			unset _zr_raw_in
-		fi
-	fi
-	return 0
-}
-
-_zr_awk_get_param() {
-	_zr_agp_key="$1"
-	_zr_agp_file="${2:-$_zr_input_file}"
-	[ -n "$_zr_agp_file" ] && [ -s "$_zr_agp_file" ] || return 0
-
-	ZR_KEY="$_zr_agp_key" awk '
+	# RPC methods accept a flat object of scalar parameters. Parse it completely
+	# before dispatch, including on systems where jshn accepts trailing data.
+	LC_ALL=C ZR_DIR="$_zr_work_dir" awk '
 	function hexval(h,    i, c, v, pos) {
 		v = 0
 		h = tolower(h)
@@ -265,7 +246,7 @@ _zr_awk_get_param() {
 			}
 			if (ch == "\\") {
 				pos++
-				if (pos > len) return out
+				if (pos > len) exit 1
 				esc = substr(buf, pos, 1)
 				pos++
 				if (esc == "\"" || esc == "\\" || esc == "/") out = out esc
@@ -276,133 +257,152 @@ _zr_awk_get_param() {
 				else if (esc == "f") out = out "\f"
 				else if (esc == "u") {
 					h4 = substr(buf, pos, 4)
-					if (length(h4) == 4) {
-						cp = hexval(h4)
-						if (cp >= 0) {
-							out = out code_to_utf8(cp)
-							pos += 4
-						} else {
-							out = out "\\u"
-						}
-					} else {
-						out = out "\\u"
-					}
-				} else {
-					out = out esc
-				}
+					cp = hexval(h4)
+					if (length(h4) != 4 || cp <= 0 || (cp >= 55296 && cp <= 57343)) exit 1
+					out = out code_to_utf8(cp)
+					pos += 4
+				} else exit 1
 			} else {
-				out = out ch
-				pos++
+				# Copy a run of plain characters at once. Appending one byte
+				# per iteration makes large base64 strings quadratic in ash awk.
+				if (!match(substr(buf, pos), /^[^"\\[:cntrl:]]+/)) exit 1
+				out = out substr(buf, pos, RLENGTH)
+				pos += RLENGTH
 			}
 		}
-		return out
+		exit 1
 	}
-	function skip_value(    ch, depth) {
-		skip_ws()
-		if (pos > len) return
-		ch = substr(buf, pos, 1)
-		if (ch == "\"") {
-			parse_string()
-		} else if (ch == "{" || ch == "[") {
-			depth = 1
-			pos++
-			while (pos <= len && depth > 0) {
-				ch = substr(buf, pos, 1)
-				if (ch == "\"") {
-					parse_string()
-				} else if (ch == "{" || ch == "[") {
-					depth++
-					pos++
-				} else if (ch == "}" || ch == "]") {
-					depth--
-					pos++
-				} else {
-					pos++
-				}
-			}
-		} else {
-			while (pos <= len) {
-				ch = substr(buf, pos, 1)
-				if (ch == "," || ch == "}" || ch == "]" || ch == " " || ch == "\t" || ch == "\n" || ch == "\r") break
-				pos++
-			}
-		}
-	}
-	function read_scalar(    start, ch, tok) {
-		skip_ws()
-		if (pos > len) return ""
-		ch = substr(buf, pos, 1)
-		if (ch == "\"") {
-			return parse_string()
-		}
-		if (ch == "{" || ch == "[") {
-			skip_value()
-			return ""
-		}
-		start = pos
-		while (pos <= len) {
-			ch = substr(buf, pos, 1)
-			if (ch == "," || ch == "}" || ch == "]" || ch == " " || ch == "\t" || ch == "\n" || ch == "\r") break
-			pos++
-		}
-		tok = substr(buf, start, pos - start)
-		if (tok == "null") return ""
-		return tok
-	}
-	{
-		if (NR == 1) buf = $0
-		else buf = buf "\n" $0
-	}
+	{ buf = buf $0 "\n" }
 	END {
-		target = ENVIRON["ZR_KEY"]
 		len = length(buf)
 		pos = 1
 		skip_ws()
-		if (pos > len || substr(buf, pos, 1) != "{") exit 0
-		pos++
-		while (pos <= len) {
-			skip_ws()
-			if (pos > len) break
-			ch = substr(buf, pos, 1)
-			if (ch == "}") break
-			if (ch == ",") { pos++; continue }
-			if (ch != "\"") break
+		if (substr(buf, pos++, 1) != "{") exit 1
+		skip_ws()
+		if (substr(buf, pos, 1) != "}") while (1) {
 			k = parse_string()
+			if (k !~ /^[A-Za-z0-9_]+$/ || seen[k]++ || ++n > 32) exit 1
 			skip_ws()
-			if (pos > len || substr(buf, pos, 1) != ":") break
-			pos++
-			if (k == target) {
-				val = read_scalar()
-				printf "%s", val
-				exit 0
+			if (substr(buf, pos++, 1) != ":") exit 1
+			skip_ws()
+			if (substr(buf, pos, 1) == "\"") {
+				val = parse_string()
+			} else {
+				if (k ~ /^(entries|content|data_b64)$/) exit 1
+				if (!match(substr(buf, pos), /^(true|false|-?(0|[1-9][0-9]*))/)) exit 1
+				val = substr(buf, pos, RLENGTH)
+				pos += RLENGTH
 			}
-			skip_value()
+			path = ENVIRON["ZR_DIR"] "/param." k
+			printf "%s", val > path
+			if (close(path) != 0) exit 1
+			skip_ws()
+			if (substr(buf, pos, 1) == "}") break
+			if (substr(buf, pos++, 1) != ",") exit 1
+			skip_ws()
 		}
-	}' "$_zr_agp_file"
+		pos++
+		skip_ws()
+		if (pos <= len) exit 1
+	}' "$_zr_input_file"
 }
 
 _zr_get_param() {
-	_zr_gp_key="$1"
-	if [ "$_zr_jshn_loaded" -eq 1 ]; then
-		_zr_gp_val=""
-		json_get_var _zr_gp_val "$_zr_gp_key" >/dev/null 2>&1 || _zr_gp_val=""
-		printf '%s' "$_zr_gp_val"
-		return 0
+	if [ -f "$_zr_work_dir/param.$1" ]; then
+		cat "$_zr_work_dir/param.$1"
 	fi
-	_zr_awk_get_param "$_zr_gp_key" "$_zr_input_file"
 }
 
 _zr_get_param_to_file() {
-	_zr_gpf_key="$1"
-	_zr_gpf_out="$2"
-	if [ "$_zr_jshn_loaded" -eq 1 ]; then
-		_zr_gpf_val=""
-		json_get_var _zr_gpf_val "$_zr_gpf_key" >/dev/null 2>&1 || _zr_gpf_val=""
-		printf '%s' "$_zr_gpf_val" > "$_zr_gpf_out"
-		unset _zr_gpf_val
-		return 0
+	cp "$_zr_work_dir/param.$1" "$2"
+}
+
+_zr_sha256() {
+	_zr_hash="$(sha256sum < "$1")" || return 1
+	printf '%s' "${_zr_hash%% *}"
+}
+
+# Only base64 text is stored between RPC calls. Limit simultaneous uploads
+# and discard abandoned files after five minutes, even across sessions.
+_zr_uploads() {
+	_zr_ud="$Z2_RUN_DIR/uploads"
+	mkdir -p "$_zr_ud" && chmod 0700 "$_zr_ud" || return 1
+	_zr_now="$(date +%s)" || return 1
+	_zr_count=0
+	for _zr_f in "$_zr_ud"/upload.*; do
+		[ -f "$_zr_f" ] || continue
+		_zr_when="$(cat "$_zr_ud/time.${_zr_f##*.}" 2>/dev/null)"
+		if ! _zr_is_uint "$_zr_when" || [ "$((_zr_now - _zr_when))" -gt 300 ]; then
+			rm -f "$_zr_f" "$_zr_ud/time.${_zr_f##*.}"
+		else
+			_zr_count=$((_zr_count + 1))
+		fi
+	done
+	_zr_id="$(_zr_get_param upload)"
+	case "$_zr_id" in *[!A-Za-z0-9]*) return 1 ;; esac
+	_zr_file="$_zr_ud/upload.$_zr_id"
+}
+
+_zr_method_upload() {
+	_zr_uploads || { _zr_json_error "upload unavailable"; return; }
+	_zr_offset="$(_zr_get_param offset)"
+	_zr_data="$(_zr_get_param data_b64)"
+	case "$_zr_data" in ''|*[!A-Za-z0-9+/=]*) _zr_json_error "invalid upload data"; return ;; esac
+	if ! _zr_is_uint "$_zr_offset" || [ "${#_zr_data}" -gt 16384 ]; then
+		_zr_json_error "invalid chunk"
+		return
 	fi
-	_zr_awk_get_param "$_zr_gpf_key" "$_zr_input_file" > "$_zr_gpf_out"
+	if [ -z "$_zr_id" ]; then
+		[ "$_zr_offset" = 0 ] && [ "$_zr_count" -lt 4 ] &&
+			_zr_file="$(mktemp "$_zr_ud/upload.XXXXXXXXXXXX")" || {
+			_zr_json_error "too many uploads or nonzero initial offset"; return
+		}
+		_zr_id="${_zr_file##*.}"
+	fi
+	if [ ! -f "$_zr_file" ] || [ "$_zr_offset" != "$(wc -c < "$_zr_file")" ] ||
+	   [ "$((_zr_offset + ${#_zr_data}))" -gt 349528 ]; then
+		_zr_json_error "upload expired, out of order or too large"
+		return
+	fi
+	if ! printf '%s' "$_zr_now" > "$_zr_ud/time.$_zr_id" ||
+	   ! printf '%s' "$_zr_data" >> "$_zr_file"; then
+		rm -f "$_zr_file" "$_zr_ud/time.$_zr_id"
+		_zr_json_error "upload write failed"; return
+	fi
+	printf '{"ok":true,"upload":"%s","offset":%d}\n' "$_zr_id" "$((_zr_offset + ${#_zr_data}))"
+}
+
+# Adler-32 over ASCII base64 detects accidental corruption even on HTTP
+# origins where WebCrypto is unavailable. It is not an authenticity check.
+_zr_payload() {
+	if [ -z "$(_zr_get_param upload)" ]; then
+		if [ "$1" = data_b64 ]; then
+			_zr_b64_decode "$_zr_work_dir/param.$1" "$2"
+		else
+			_zr_get_param_to_file "$1" "$2"
+		fi
+		return $?
+	fi
+	_zr_uploads && [ -f "$_zr_file" ] || return 1
+	_zr_packed="$_zr_work_dir/packed"
+	mv "$_zr_file" "$_zr_packed" || return 1
+	rm -f "$_zr_ud/time.$_zr_id"
+	_zr_sum="$(LC_ALL=C awk '
+		BEGIN { a=1; for(i=43;i<=122;i++) ord[sprintf("%c",i)]=i }
+		{
+			# BusyBox substr() scans its input, so bound the inner scan.
+			n=length($0)
+			for(i=1;i<=n;i+=512) {
+				block=substr($0,i,512)
+				m=length(block)
+				for(j=1;j<=m;j++) { a=(a+ord[substr(block,j,1)])%65521; b=(b+a)%65521 }
+			}
+		}
+		END { printf "%.0f", b*65536+a }
+	' "$_zr_packed")" || return 1
+	[ "$_zr_sum" = "$(_zr_get_param checksum)" ] &&
+		_zr_b64_decode "$_zr_packed" "$2" &&
+		[ "$(wc -c < "$2")" = "$(_zr_get_param size)" ]
 }
 
 _zr_run_json_passthrough() {
@@ -413,7 +413,7 @@ _zr_run_json_passthrough() {
 	"$@" > "$_zr_jp_out" 2> "$_zr_jp_err"
 	_zr_jp_rc=$?
 
-	if [ "$_zr_jp_rc" -eq 0 ] && [ -s "$_zr_jp_out" ]; then
+	if [ -s "$_zr_jp_out" ] && { [ "$_zr_jp_rc" -eq 0 ] || [ "$_zr_method" = update_presets ] || [ "$_zr_method" = test_start ]; }; then
 		_zr_jp_first="$(awk '{ s = $0; sub(/^[ \t\r\n]+/, "", s); if (s != "") { print substr(s, 1, 1); exit } }' "$_zr_jp_out" 2>/dev/null || true)"
 		if [ "$_zr_jp_first" = "{" ] || [ "$_zr_jp_first" = "[" ]; then
 			cat "$_zr_jp_out"
@@ -493,16 +493,19 @@ _zr_emit_list() {
   "apply": { "reason": "str" },
   "rollback": {},
   "set_toggle": { "key": "str", "value": "str" },
-  "list_update": { "name": "str", "action": "str", "entries": "str" },
+  "upload": { "upload": "str", "offset": 0, "data_b64": "str" },
+  "list_update": { "apply":0, "name": "str", "action": "str", "entries": "str", "revision": "str", "upload":"str", "size":0, "checksum":"str" },
+  "strategy_apply": { "preset":"str", "game_filter":"str", "game_ports_tcp":"str", "game_ports_udp":"str", "ipset_mode":"str", "youtube_ws":"str", "autohostlist":"str", "active_fake_discord":"str", "active_fake_game":"str", "mode":"str", "content":"str", "upload":"str", "checksum":"str", "size":0 },
+  "network_apply": { "flowoffload":"str", "extra_ports_tcp":"str", "extra_ports_udp":"str", "pkt_out_tcp":"str", "pkt_in_tcp":"str", "pkt_out_udp":"str", "pkt_in_udp":"str", "disable_ipv6":"str", "filter_ttl_expired_icmp":"str", "lan_ifaces":"str", "wan_ifaces":"str" },
   "device_action": { "action": "str", "target": "str" },
-  "import_bat": { "content": "str", "mode": "str", "id": "str", "name": "str" },
+  "import_bat": { "content": "str", "mode": "str", "id": "str", "name": "str", "upload":"str", "size":0, "checksum":"str" },
   "hook_test": { "reason": "str" },
   "watchdog_set": { "enabled": 0, "interval": 5 },
   "fix_fw4_offload": {},
-  "custom_profile_set": { "content": "str", "validate_only": 0 },
+  "custom_profile_set": { "content": "str", "validate_only": 0, "upload":"str", "size":0, "checksum":"str" },
   "fake_upload": { "name": "str", "data_b64": "str" },
   "debug_temp": { "enabled": 0, "minutes": 5 },
-  "backup_restore": { "data_b64": "str" },
+  "backup_restore": { "data_b64": "str", "upload":"str", "size":0, "checksum":"str" },
   "test_start": { "mode": "str", "targets": "str", "timeout": 4 },
   "test_stop": {},
   "update_presets": { "url": "str" }
@@ -522,7 +525,9 @@ _zr_method_list_show() {
 
 	case "$_zr_ls_scope" in
 		user)
-			set -- "$Z2_CTL" list show "$_zr_ls_name"
+			_zr_user_file="$Z2_ETC_DIR/lists/$(_zr_list_target_file "$_zr_ls_name")"
+			[ -e "$_zr_user_file" ] || _zr_user_file="$_zr_work_dir/empty"
+			set -- cat "$_zr_user_file"
 			;;
 		system)
 			set -- "$Z2_CTL" list show "$_zr_ls_name" --system
@@ -551,6 +556,7 @@ _zr_method_list_show() {
 		return 0
 	fi
 
+	_zr_ls_revision="$(_zr_sha256 "$_zr_ls_out")" || { _zr_json_error "failed to read list"; return; }
 	_zr_ls_bytes="$(wc -c < "$_zr_ls_out" 2>/dev/null | awk '{ print $1 + 0 }')"
 	_zr_ls_lines="$(wc -l < "$_zr_ls_out" 2>/dev/null | awk '{ print $1 + 0 }')"
 	_zr_is_uint "$_zr_ls_bytes" || _zr_ls_bytes=0
@@ -569,8 +575,8 @@ _zr_method_list_show() {
 
 	_zr_ls_name_esc="$(_zr_json_escape "$_zr_ls_name")"
 	_zr_ls_scope_esc="$(_zr_json_escape "$_zr_ls_scope")"
-	printf '{"ok":true,"name":"%s","scope":"%s","lines":%d,"bytes":%d,"truncated":%s,"content":"' \
-		"$_zr_ls_name_esc" "$_zr_ls_scope_esc" "$_zr_ls_lines" "$_zr_ls_bytes" "$_zr_ls_trunc"
+	printf '{"ok":true,"name":"%s","scope":"%s","revision":"%s","lines":%d,"bytes":%d,"truncated":%s,"content":"' \
+		"$_zr_ls_name_esc" "$_zr_ls_scope_esc" "$_zr_ls_revision" "$_zr_ls_lines" "$_zr_ls_bytes" "$_zr_ls_trunc"
 	_zr_json_escape_file "$_zr_ls_content_file"
 	printf '"}\n'
 	rm -f "$_zr_ls_out" "$_zr_ls_err" "$_zr_work_dir/list_show.trunc"
@@ -644,19 +650,57 @@ _zr_method_validate() {
 	_zr_run_output_json "$Z2_CTL" validate
 }
 
+# Reuse the same complete staging tree and verified switch as backup restore.
+_zr_stage() {
+	_zr_root="$_zr_work_dir/restore"
+	_zr_etc="$_zr_root/etc/zapret2-wrt"
+	_zr_cfg="$_zr_root/etc/config/zapret2"
+	mkdir -p "$_zr_etc" "$_zr_root/etc/config" &&
+		cp -p "$(_zr_cfg_src)" "$_zr_cfg" || return 1
+	for _zr_entry in "$Z2_ETC_DIR"/* "$Z2_ETC_DIR"/.[!.]* "$Z2_ETC_DIR"/..?*; do
+		[ -e "$_zr_entry" ] || continue
+		case "${_zr_entry##*/}" in last-good|previous) continue ;; esac
+		cp -a "$_zr_entry" "$_zr_etc/" || return 1
+	done
+}
+
+_zr_method_strategy_apply() {
+	_zr_stage || { _zr_json_error "failed to stage settings"; return; }
+	for _zr_key in preset game_filter game_ports_tcp game_ports_udp ipset_mode youtube_ws autohostlist active_fake_discord active_fake_game mode; do
+		_zr_value="$(_zr_get_param "$_zr_key")"
+		[ -n "$_zr_value" ] || continue
+		Z2_UCI_FILE="$_zr_cfg" "$Z2_CTL" set-toggle "$_zr_key" "$_zr_value" > "$_zr_work_dir/change.log" 2>&1 || {
+			_zr_json_error "failed to set $_zr_key"; return
+		}
+	done
+	if [ -n "$(_zr_get_param upload)" ] || [ -s "$_zr_work_dir/param.content" ]; then
+		[ ! -L "$_zr_etc/custom.profile" ] && _zr_payload content "$_zr_work_dir/profile" && tr -d '\r' < "$_zr_work_dir/profile" > "$_zr_etc/custom.profile" ||
+			{ _zr_json_error "incomplete profile"; return; }
+	fi
+	_zr_apply_result "$Z2_CTL" restore-dir "$_zr_root"
+}
+
 _zr_method_apply() {
 	_zr_ap_reason="$(_zr_get_param reason)"
 	[ -z "$_zr_ap_reason" ] && _zr_ap_reason="luci"
 
+	_zr_apply_result "$Z2_CTL" apply --reason "$_zr_ap_reason"
+}
+
+_zr_apply_result() {
 	_zr_ap_out="$_zr_work_dir/apply.out"
-	"$Z2_CTL" apply --reason "$_zr_ap_reason" > "$_zr_ap_out" 2>&1
+	"$@" > "$_zr_ap_out" 2>&1
 	_zr_ap_rc=$?
 	_zr_ap_ok="false"
 	_zr_ap_rb="false"
 	[ "$_zr_ap_rc" -eq 0 ] && _zr_ap_ok="true"
 	[ "$_zr_ap_rc" -eq 2 ] && _zr_ap_rb="true"
 
-	printf '{"ok":%s,"rolled_back":%s,"code":%d,"output":"' "$_zr_ap_ok" "$_zr_ap_rb" "$_zr_ap_rc"
+	printf '{'
+	if [ "$_zr_ap_ok" = true ] && [ -n "${_zr_lu_new:-}" ]; then
+		printf '"revision":"%s",' "$_zr_lu_new"
+	fi
+	printf '"ok":%s,"rolled_back":%s,"code":%d,"output":"' "$_zr_ap_ok" "$_zr_ap_rb" "$_zr_ap_rc"
 	_zr_json_escape_file "$_zr_ap_out"
 	printf '"}\n'
 	rm -f "$_zr_ap_out"
@@ -728,14 +772,14 @@ _zr_method_list_update() {
 	esac
 
 	_zr_lu_entries="$_zr_work_dir/entries.raw"
-	_zr_get_param_to_file entries "$_zr_lu_entries"
+	_zr_payload entries "$_zr_lu_entries" || { _zr_json_error "missing or incomplete entries"; return; }
 
 	if [ "$_zr_lu_action" = "replace" ]; then
 		case "$_zr_lu_name" in
 			ipset-*) _zr_lu_tmp="$_zr_work_dir/ipset-tmp.$$.txt" ;;
 			*) _zr_lu_tmp="$_zr_work_dir/domain-tmp.$$.txt" ;;
 		esac
-		cp -f "$_zr_lu_entries" "$_zr_lu_tmp" 2>/dev/null || : > "$_zr_lu_tmp"
+		cp -f "$_zr_lu_entries" "$_zr_lu_tmp" || { _zr_json_error "failed to copy entries"; return; }
 		_zr_lu_out="$_zr_work_dir/list_clean.out"
 		"$Z2_CTL" list clean "$_zr_lu_tmp" > "$_zr_lu_out" 2>&1
 		_zr_lu_rc=$?
@@ -750,6 +794,21 @@ _zr_method_list_update() {
 
 		_zr_lu_dir="$Z2_ETC_DIR/lists"
 		_zr_lu_dest="$_zr_lu_dir/$_zr_lu_target"
+		_zr_lu_src="$_zr_lu_dest"
+		[ -e "$_zr_lu_src" ] || _zr_lu_src="$_zr_work_dir/empty"
+		if ! _zr_lu_revision="$(_zr_sha256 "$_zr_lu_src")" || [ "$_zr_lu_revision" != "$(_zr_get_param revision)" ]; then
+			_zr_json_error "list changed or unreadable; reload before replacing it"
+			return
+		fi
+		_zr_lu_new="$(_zr_sha256 "$_zr_lu_tmp")" || { _zr_json_error "failed to read cleaned list"; return; }
+		if [ "$(_zr_get_param apply)" = 1 ]; then
+			if ! _zr_stage || [ -L "$_zr_etc/lists" ] || [ -L "$_zr_etc/lists/$_zr_lu_target" ] || ! mkdir -p "$_zr_etc/lists" || ! cp "$_zr_lu_tmp" "$_zr_etc/lists/$_zr_lu_target"; then
+				_zr_json_error "failed to stage list"
+				return
+			fi
+			_zr_apply_result "$Z2_CTL" restore-dir "$_zr_root"
+			return
+		fi
 		_zr_lu_stage="${_zr_lu_dest}.tmp.$$"
 		if ! mkdir -p "$_zr_lu_dir" >/dev/null 2>&1 || \
 		   ! cp -f "$_zr_lu_tmp" "$_zr_lu_stage" >/dev/null 2>&1 || \
@@ -779,8 +838,8 @@ _zr_method_list_update() {
 
 		_zr_lu_lines="$(wc -l < "$_zr_lu_dest" 2>/dev/null | awk '{ print $1 + 0 }')"
 		_zr_is_uint "$_zr_lu_lines" || _zr_lu_lines=0
-		printf '{"ok":true,"name":"%s","action":"replace","lines":%d}\n' \
-			"$(_zr_json_escape "$_zr_lu_name")" "$_zr_lu_lines"
+		printf '{"ok":true,"name":"%s","action":"replace","revision":"%s","lines":%d}\n' \
+			"$(_zr_json_escape "$_zr_lu_name")" "$_zr_lu_new" "$_zr_lu_lines"
 		rm -f "$_zr_lu_entries" "$_zr_lu_tmp" "$_zr_lu_out"
 		return 0
 	fi
@@ -872,10 +931,12 @@ _zr_method_device_action() {
 	_zr_da_out="$_zr_work_dir/dev.out"
 	"$Z2_CTL" devices "$_zr_da_action" "$_zr_da_target" > "$_zr_da_out" 2>&1
 	_zr_da_rc=$?
+	_zr_da_state="$(tail -n 1 "$_zr_da_out")"
+	case "$_zr_da_state" in applied|deferred) ;; *) _zr_da_state=unknown ;; esac
 	_zr_da_ok="false"
 	[ "$_zr_da_rc" -eq 0 ] && _zr_da_ok="true"
-	printf '{"ok":%s,"action":"%s","target":"%s","code":%d,"output":"' \
-		"$_zr_da_ok" "$(_zr_json_escape "$_zr_da_action")" "$(_zr_json_escape "$_zr_da_target")" "$_zr_da_rc"
+	printf '{"ok":%s,"action":"%s","target":"%s","state":"%s","code":%d,"output":"' \
+		"$_zr_da_ok" "$(_zr_json_escape "$_zr_da_action")" "$(_zr_json_escape "$_zr_da_target")" "$_zr_da_state" "$_zr_da_rc"
 	_zr_json_escape_file "$_zr_da_out"
 	printf '"}\n'
 	rm -f "$_zr_da_out"
@@ -896,7 +957,7 @@ _zr_method_import_bat() {
 	_zr_ib_name="$(_zr_get_param name)"
 
 	_zr_ib_file="$_zr_work_dir/import.$$.bat"
-	_zr_get_param_to_file content "$_zr_ib_file"
+	_zr_payload content "$_zr_ib_file" || { _zr_json_error "incomplete import"; return; }
 	if [ ! -s "$_zr_ib_file" ]; then
 		rm -f "$_zr_ib_file"
 		_zr_json_error "content is required"
@@ -981,55 +1042,93 @@ _zr_method_watchdog_set() {
 	fi
 }
 
-_zr_method_fix_fw4_offload() {
-	_zr_fw_err="$_zr_work_dir/fw4.err"
-	: > "$_zr_fw_err"
+# Build the changes with a private UCI cursor. Nothing in /tmp/.uci is
+# committed or reverted, including edits made by a different LuCI session.
+_zr_uci() {
+	uci -q -c "$_zr_work_dir/config" -t "$_zr_work_dir/delta" "$@"
+}
 
-	if ! command -v uci >/dev/null 2>&1; then
-		_zr_json_error "uci command not available"
-		return 0
+_zr_net_stage() {
+	mkdir "$_zr_work_dir/config" "$_zr_work_dir/delta" || return 1
+	for _zr_cfg in $_zr_configs; do
+		[ -z "$(uci -q changes "$_zr_cfg")" ] || { echo "pending UCI changes: $_zr_cfg"; return 1; }
+		cp -p "/etc/config/$_zr_cfg" "$_zr_work_dir/$_zr_cfg" &&
+			cp -p "$_zr_work_dir/$_zr_cfg" "$_zr_work_dir/config/$_zr_cfg" || return 1
+	done
+	if [ "$_zr_method" = fix_fw4_offload ]; then
+		[ -x /etc/init.d/firewall ] &&
+			_zr_uci set 'firewall.@defaults[0].flow_offloading=0' &&
+			_zr_uci set zapret2.network.flowoffload=hardware &&
+			_zr_uci commit firewall &&
+			_zr_uci commit zapret2
+		return $?
 	fi
+	_zr_uci set zapret2.network=network || return 1
+	for _zr_opt in flowoffload extra_ports_tcp extra_ports_udp pkt_out_tcp pkt_in_tcp pkt_out_udp pkt_in_udp disable_ipv6 filter_ttl_expired_icmp lan_ifaces wan_ifaces; do
+		[ -f "$_zr_work_dir/param.$_zr_opt" ] || { echo "missing $_zr_opt"; return 1; }
+		_zr_val="$(_zr_get_param "$_zr_opt")"
+		case "$_zr_opt" in
+			flowoffload) case "$_zr_val" in hardware|software|none|donttouch) ;; *) return 1 ;; esac ;;
+			disable_ipv6|filter_ttl_expired_icmp) case "$_zr_val" in 0|1) ;; *) return 1 ;; esac ;;
+			pkt_*) _zr_is_uint "$_zr_val" || return 1 ;;
+			extra_ports_*) case "$_zr_val" in *[!0-9,-]*) return 1 ;; esac ;;
+			*_ifaces)
+				case "$_zr_val" in *[!A-Za-z0-9_.@' '-]*) return 1 ;; esac
+				if _zr_uci get "zapret2.network.$_zr_opt" >/dev/null; then
+					_zr_uci delete "zapret2.network.$_zr_opt" || return 1
+				fi
+				for _zr_iface in $_zr_val; do
+					_zr_uci add_list "zapret2.network.$_zr_opt=$_zr_iface" || return 1
+				done
+				continue ;;
+		esac
+		_zr_uci set "zapret2.network.$_zr_opt=$_zr_val" || return 1
+	done
+	_zr_uci commit zapret2
+}
 
-	if ! uci set firewall.@defaults[0].flow_offloading=0 > "$_zr_fw_err" 2>&1; then
-		printf '{"ok":false,"error":"'
-		_zr_json_escape_file "$_zr_fw_err"
+_zr_install_fw() {
+	cp -p "$1/firewall" "/etc/config/firewall.tmp.$$" &&
+	mv -f "/etc/config/firewall.tmp.$$" /etc/config/firewall &&
+	[ "$(_zr_sha256 "$1/firewall")" = "$(_zr_sha256 /etc/config/firewall)" ] &&
+	/etc/init.d/firewall reload
+}
+
+_zr_method_network_apply() {
+	_zr_configs=zapret2
+	[ "$_zr_method" != fix_fw4_offload ] || _zr_configs="zapret2 firewall"
+	_zr_net_log="$_zr_work_dir/network.log"
+	if ! _zr_net_stage > "$_zr_net_log" 2>&1 || ! _zr_stage ||
+	   ! cp -p "$_zr_work_dir/config/zapret2" "$_zr_cfg" ||
+	   ! Z2_UCI_FILE="$_zr_cfg" "$Z2_CTL" validate >> "$_zr_net_log" 2>&1; then
+		printf '{"ok":false,"error":"Invalid or incomplete network settings: '
+		_zr_json_escape_file "$_zr_net_log"
 		printf '"}\n'
-		rm -f "$_zr_fw_err"
-		return 0
+		return
 	fi
-	if ! uci commit firewall > "$_zr_fw_err" 2>&1; then
-		printf '{"ok":false,"error":"'
-		_zr_json_escape_file "$_zr_fw_err"
-		printf '"}\n'
-		rm -f "$_zr_fw_err"
-		return 0
+	if [ "$_zr_method" != fix_fw4_offload ]; then
+		_zr_apply_result "$Z2_CTL" restore-dir "$_zr_root"
+		return
 	fi
-	if [ -x /etc/init.d/firewall ]; then
-		if ! /etc/init.d/firewall reload > "$_zr_fw_err" 2>&1; then
-			printf '{"ok":false,"error":"'
-			_zr_json_escape_file "$_zr_fw_err"
-			printf '"}\n'
-			rm -f "$_zr_fw_err"
-			return 0
+	_zr_code=1
+	if _zr_install_fw "$_zr_work_dir/config" >> "$_zr_net_log" 2>&1; then
+		"$Z2_CTL" restore-dir "$_zr_root" >> "$_zr_net_log" 2>&1
+		_zr_code=$?
+		if [ "$_zr_code" -eq 0 ]; then
+			printf '{"ok":true}\n'
+			return
 		fi
 	fi
-	if ! uci set zapret2.network.flowoffload=hardware > "$_zr_fw_err" 2>&1; then
-		printf '{"ok":false,"error":"'
-		_zr_json_escape_file "$_zr_fw_err"
-		printf '"}\n'
-		rm -f "$_zr_fw_err"
-		return 0
+	_zr_rolled_back=false
+	if _zr_install_fw "$_zr_work_dir" >> "$_zr_net_log" 2>&1 && [ "$_zr_code" != 3 ]; then
+		_zr_code=2
+		_zr_rolled_back=true
+	else
+		_zr_code=3
 	fi
-	if ! uci commit zapret2 > "$_zr_fw_err" 2>&1; then
-		printf '{"ok":false,"error":"'
-		_zr_json_escape_file "$_zr_fw_err"
-		printf '"}\n'
-		rm -f "$_zr_fw_err"
-		return 0
-	fi
-
-	rm -f "$_zr_fw_err"
-	printf '{"ok":true}\n'
+	printf '{"ok":false,"code":%d,"rolled_back":%s,"output":"' "$_zr_code" "$_zr_rolled_back"
+	_zr_json_escape_file "$_zr_net_log"
+	printf '"}\n'
 }
 
 _zr_method_custom_profile_get() {
@@ -1188,8 +1287,8 @@ _zr_method_custom_profile_set() {
 
 	_zr_cp_raw="$_zr_work_dir/cp_in.$$"
 	_zr_cp_norm="$_zr_work_dir/cp_norm.$$"
-	_zr_get_param_to_file content "$_zr_cp_raw"
-	tr -d '\r' < "$_zr_cp_raw" > "$_zr_cp_norm" 2>/dev/null || : > "$_zr_cp_norm"
+	_zr_payload content "$_zr_cp_raw" || { _zr_json_error "incomplete profile"; return; }
+	tr -d '\r' < "$_zr_cp_raw" > "$_zr_cp_norm" || { _zr_json_error "failed to normalize profile"; return; }
 
 	if ! awk '{ s = $0; gsub(/[ \t]+/, "", s); if (s != "") { found = 1; exit } } END { exit (found ? 0 : 1) }' "$_zr_cp_norm"; then
 		rm -f "$_zr_cp_raw" "$_zr_cp_norm"
@@ -1319,7 +1418,7 @@ _zr_method_fake_upload() {
 
 	_zr_fu_b64="$_zr_work_dir/fake_in.$$.b64"
 	_zr_fu_bin="$_zr_work_dir/fake_out.$$.bin"
-	_zr_get_param_to_file data_b64 "$_zr_fu_b64"
+	_zr_get_param_to_file data_b64 "$_zr_fu_b64" || { _zr_json_error "missing fake data"; return; }
 	if ! _zr_b64_decode "$_zr_fu_b64" "$_zr_fu_bin"; then
 		rm -f "$_zr_fu_b64" "$_zr_fu_bin"
 		_zr_json_error "invalid base64 data"
@@ -1386,142 +1485,88 @@ _zr_method_debug_temp() {
 	fi
 
 	_zr_dt_pidfile="$Z2_RUN_DIR/debug_timer.pid"
-	if [ -f "$_zr_dt_pidfile" ]; then
-		_zr_dt_old="$(cat "$_zr_dt_pidfile" 2>/dev/null || true)"
-		if _zr_is_uint "$_zr_dt_old" && [ "$_zr_dt_old" -gt 1 ]; then
-			_zr_dt_kill_ok=1
-			if [ -r "/proc/$_zr_dt_old/cmdline" ]; then
-				_zr_dt_cmd="$(tr '\0' ' ' < "/proc/$_zr_dt_old/cmdline" 2>/dev/null || true)"
-				case "$_zr_dt_cmd" in
-					*zapret2*|*sh*|*ash*) ;;
-					*) _zr_dt_kill_ok=0 ;;
-				esac
-			fi
-			if [ "$_zr_dt_kill_ok" -eq 1 ]; then
-				kill "$_zr_dt_old" >/dev/null 2>&1 || true
-			fi
-		fi
-		rm -f "$_zr_dt_pidfile" >/dev/null 2>&1 || true
-	fi
-
-	_zr_dt_out="$_zr_work_dir/debug_temp.out"
+	_zr_dt_until="$Z2_RUN_DIR/debug_until"
+	_zr_dt_log="$_zr_work_dir/debug.log"
+	_zr_dt_old="$(cat "$_zr_dt_until" 2>/dev/null)"
 	if [ "$_zr_dt_enabled" -eq 1 ]; then
-		"$Z2_CTL" set-toggle debug_log 1 > "$_zr_dt_out" 2>&1
-		_zr_dt_rc=$?
-		if [ "$_zr_dt_rc" -ne 0 ]; then
-			printf '{"ok":false,"error":"failed to enable debug_log","code":%d,"output":"' "$_zr_dt_rc"
-			_zr_json_escape_file "$_zr_dt_out"
-			printf '"}\n'
-			rm -f "$_zr_dt_out"
-			return 0
+		_zr_dt_end="$(($(date +%s) + _zr_dt_mins * 60))"
+		if ! printf '%s\n' "$_zr_dt_end" > "$_zr_dt_until.tmp.$$" || ! mv -f "$_zr_dt_until.tmp.$$" "$_zr_dt_until"; then
+			_zr_json_error "failed to arm debug deadline"; return
 		fi
-		"$Z2_CTL" apply --reason debug_temp > "$_zr_dt_out" 2>&1
-		_zr_dt_rc=$?
-		if [ "$_zr_dt_rc" -ne 0 ]; then
-			printf '{"ok":false,"error":"failed to apply debug_temp","code":%d,"output":"' "$_zr_dt_rc"
-			_zr_json_escape_file "$_zr_dt_out"
-			printf '"}\n'
-			rm -f "$_zr_dt_out"
-			return 0
-		fi
-		rm -f "$_zr_dt_out"
-
-		mkdir -p "$Z2_RUN_DIR" >/dev/null 2>&1 || {
-			_zr_json_error "failed to create run directory"
-			return 0
-		}
-		_zr_dt_secs=$((_zr_dt_mins * 60))
-		(
-			trap 'if [ -n "${_zr_dt_sleep_pid:-}" ]; then kill "$_zr_dt_sleep_pid" >/dev/null 2>&1 || true; fi; exit 0' INT TERM
-			trap '' HUP
-			sleep "$_zr_dt_secs" &
-			_zr_dt_sleep_pid=$!
-			wait "$_zr_dt_sleep_pid" || exit 0
-			"$Z2_CTL" set-toggle debug_log 0 >/dev/null 2>&1 || true
-			"$Z2_CTL" apply --reason debug_timeout >/dev/null 2>&1 || true
-			rm -f "$_zr_dt_pidfile" >/dev/null 2>&1 || true
-		) </dev/null >/dev/null 2>&1 &
-		printf '%s\n' "$!" > "$_zr_dt_pidfile"
-		printf '{"ok":true,"enabled":true,"minutes":%d}\n' "$_zr_dt_mins"
-		return 0
+		_zr_dt_reason=debug_temp
+	else
+		rm -f "$_zr_dt_until" || { _zr_json_error "failed to cancel debug deadline"; return; }
+		_zr_dt_reason=debug_off
 	fi
 
-	"$Z2_CTL" set-toggle debug_log 0 > "$_zr_dt_out" 2>&1
-	_zr_dt_rc=$?
-	if [ "$_zr_dt_rc" -ne 0 ]; then
-		printf '{"ok":false,"error":"failed to disable debug_log","code":%d,"output":"' "$_zr_dt_rc"
-		_zr_json_escape_file "$_zr_dt_out"
+	if ! "$Z2_CTL" apply --reason "$_zr_dt_reason" > "$_zr_dt_log" 2>&1; then
+		if _zr_is_uint "$_zr_dt_old"; then
+			printf '%s\n' "$_zr_dt_old" > "$_zr_dt_until"
+		else
+			rm -f "$_zr_dt_until"
+		fi
+		printf '{"ok":false,"error":"failed to apply debug change","output":"'
+		_zr_json_escape_file "$_zr_dt_log"
 		printf '"}\n'
-		rm -f "$_zr_dt_out"
-		return 0
+		return
 	fi
-	"$Z2_CTL" apply --reason debug_off > "$_zr_dt_out" 2>&1
-	_zr_dt_rc=$?
-	if [ "$_zr_dt_rc" -ne 0 ]; then
-		printf '{"ok":false,"error":"failed to apply debug_off","code":%d,"output":"' "$_zr_dt_rc"
-		_zr_json_escape_file "$_zr_dt_out"
-		printf '"}\n'
-		rm -f "$_zr_dt_out"
-		return 0
+	if [ "$_zr_dt_enabled" -eq 0 ]; then
+		rm -f "$_zr_dt_pidfile"
+		printf '{"ok":true,"enabled":false}\n'
+		return
 	fi
-	rm -f "$_zr_dt_out"
-	printf '{"ok":true,"enabled":false}\n'
+
+	# A replaced timer exits without signalling an arbitrary, recycled PID.
+	# Execute a separate shell so it can acquire the lock under its own PID.
+	(
+		trap '' HUP
+		unset Z2_LOCK_OWNER
+		export Z2_RUN_DIR Z2_CTL Z2_SHARE_DIR
+		exec sh "$0" expire-debug "$_zr_dt_end"
+	) </dev/null >/dev/null 2>&1 &
+	_zr_dt_pid=$!
+	if ! printf '%s\n' "$_zr_dt_pid" > "$_zr_dt_pidfile"; then
+		rm -f "$_zr_dt_until"
+		"$Z2_CTL" apply --reason debug_off >/dev/null 2>&1
+		_zr_json_error "failed to arm debug timer"; return
+	fi
+	printf '{"ok":true,"enabled":true,"minutes":%d}\n' "$_zr_dt_mins"
+}
+
+_zr_expire_debug() {
+	_zr_load_lock || return 1
+	while sleep 5; do
+		[ "$(cat "$Z2_RUN_DIR/debug_timer.pid")" = "$$" ] || return
+		[ "$(date +%s)" -ge "$1" ] || continue
+		z2_lock_acquire || continue
+		if [ "$(cat "$Z2_RUN_DIR/debug_timer.pid")" = "$$" ] &&
+		   "$Z2_CTL" apply --reason debug_timeout; then
+			rm -f "$Z2_RUN_DIR/debug_until" "$Z2_RUN_DIR/debug_timer.pid"
+			z2_lock_release
+			return
+		fi
+		z2_lock_release
+	done
+}
+
+# Bound decompression before writing any extracted files.
+_zr_backup_size_ok() {
+	_zr_total="$(gzip -dc "$1" | head -c 8388609 | wc -c)"
+	[ "$_zr_total" -gt 0 ] && [ "$_zr_total" -le 8388608 ]
 }
 
 _zr_method_backup_export() {
-	_zr_bk_root="$_zr_work_dir/bk_root.$$"
+	_zr_stage || { _zr_json_error "failed to stage backup"; return; }
+	_zr_bk_root="$_zr_root"
 	_zr_bk_tar="$_zr_work_dir/bk.$$.tar.gz"
 	_zr_bk_b64="$_zr_work_dir/bk.$$.b64"
 	_zr_bk_err="$_zr_work_dir/bk.$$.err"
-	mkdir -p "$_zr_bk_root" >/dev/null 2>&1 || {
-		_zr_json_error "failed to create temp directory"
-		return 0
-	}
+	_zr_bk_items="etc/config/zapret2 etc/zapret2-wrt"
 
-	_zr_bk_found=0
-	_zr_bk_items=""
-	_zr_bk_cfg="$(_zr_cfg_src)"
-	if [ -f "$_zr_bk_cfg" ]; then
-		mkdir -p "$_zr_bk_root/etc/config" >/dev/null 2>&1 || {
-			rm -rf "$_zr_bk_root"
-			_zr_json_error "failed to stage backup config"
-			return 0
-		}
-		cp -f "$_zr_bk_cfg" "$_zr_bk_root/etc/config/zapret2" 2>/dev/null || {
-			rm -rf "$_zr_bk_root"
-			_zr_json_error "failed to copy config"
-			return 0
-		}
-		_zr_bk_items="etc/config/zapret2"
-		_zr_bk_found=1
-	fi
-
-	if [ -d "$Z2_ETC_DIR" ]; then
-		mkdir -p "$_zr_bk_root/etc/zapret2-wrt" >/dev/null 2>&1 || {
-			rm -rf "$_zr_bk_root"
-			_zr_json_error "failed to stage backup directory"
-			return 0
-		}
-		for _zr_bk_entry in "$Z2_ETC_DIR"/* "$Z2_ETC_DIR"/.[!.]* "$Z2_ETC_DIR"/..?*; do
-			[ -e "$_zr_bk_entry" ] || continue
-			[ -L "$_zr_bk_entry" ] && continue
-			_zr_bk_base="${_zr_bk_entry##*/}"
-			[ "$_zr_bk_base" = "last-good" ] && continue
-			cp -rp "$_zr_bk_entry" "$_zr_bk_root/etc/zapret2-wrt/" >/dev/null 2>&1 || \
-				cp -r "$_zr_bk_entry" "$_zr_bk_root/etc/zapret2-wrt/" >/dev/null 2>&1 || {
-					rm -rf "$_zr_bk_root"
-					_zr_json_error "failed to copy backup item: $_zr_bk_base"
-					return 0
-				}
-		done
-		_zr_bk_items="${_zr_bk_items:+$_zr_bk_items }etc/zapret2-wrt"
-		_zr_bk_found=1
-	fi
-
-	if [ "$_zr_bk_found" -eq 0 ]; then
-		rm -rf "$_zr_bk_root"
-		_zr_json_error "nothing to backup"
-		return 0
+	if [ ! -f "$_zr_bk_root/etc/config/zapret2" ] || [ ! -d "$_zr_bk_root/etc/zapret2-wrt" ] ||
+	   [ -n "$(find "$_zr_bk_root" ! -type f ! -type d -print)" ]; then
+		_zr_json_error "incomplete backup or unsupported file types"
+		return
 	fi
 
 	# shellcheck disable=SC2086
@@ -1535,6 +1580,10 @@ _zr_method_backup_export() {
 
 	_zr_bk_size="$(wc -c < "$_zr_bk_tar" 2>/dev/null | awk '{ print $1 + 0 }')"
 	_zr_is_uint "$_zr_bk_size" || _zr_bk_size=0
+	if [ "$_zr_bk_size" -le 0 ] || [ "$_zr_bk_size" -gt 262144 ] || ! _zr_backup_size_ok "$_zr_bk_tar"; then
+		_zr_json_error "backup archive empty or over 256 KiB (8 MiB expanded); save it manually over SSH"
+		return
+	fi
 	if ! _zr_b64_encode "$_zr_bk_tar" "$_zr_bk_b64"; then
 		rm -rf "$_zr_bk_root" "$_zr_bk_tar" "$_zr_bk_b64" "$_zr_bk_err"
 		_zr_json_error "failed to base64-encode backup archive"
@@ -1557,8 +1606,7 @@ _zr_method_backup_restore() {
 	_zr_br_err="$_zr_work_dir/br.$$.err"
 	_zr_br_out="$_zr_work_dir/br.$$.out"
 
-	_zr_get_param_to_file data_b64 "$_zr_br_b64"
-	if ! _zr_b64_decode "$_zr_br_b64" "$_zr_br_tar"; then
+	if ! _zr_payload data_b64 "$_zr_br_tar"; then
 		rm -f "$_zr_br_b64" "$_zr_br_tar"
 		_zr_json_error "invalid base64 data"
 		return 0
@@ -1577,6 +1625,10 @@ _zr_method_backup_restore() {
 		return 0
 	fi
 
+	if ! _zr_backup_size_ok "$_zr_br_tar"; then
+		_zr_json_error "expanded archive exceeds 8 MiB"
+		return
+	fi
 	if ! tar -tzf "$_zr_br_tar" > "$_zr_br_list" 2> "$_zr_br_err"; then
 		printf '{"ok":false,"error":"invalid tar.gz archive: '
 		_zr_json_escape_file "$_zr_br_err"
@@ -1605,6 +1657,10 @@ _zr_method_backup_restore() {
 		}
 		if (p == ".." || p ~ /^\.\.\// || p ~ /\/\.\.\// || p ~ /\/\.\.$/) {
 			print "path traversal rejected: " p
+			exit 1
+		}
+		if (p ~ /\/\.\// || p ~ /\/\// || p ~ /^(\.\/)?etc\/zapret2-wrt\/(last-good|previous)(\/|$)/) {
+			print "reserved backup path: " p
 			exit 1
 		}
 		if (p ~ /^(\.\/)?etc\/config\/zapret2$/) next
@@ -1652,25 +1708,24 @@ _zr_method_backup_restore() {
 		return 0
 	fi
 
-	_zr_br_root="${Z2_RESTORE_ROOT:-/}"
-	if ! mkdir -p "$_zr_br_root" >/dev/null 2>&1 || \
-	   ! tar -xzf "$_zr_br_tar" -C "$_zr_br_root" > "$_zr_br_err" 2>&1; then
-		printf '{"ok":false,"restored":false,"applied":false,"error":"'
-		_zr_json_escape_file "$_zr_br_err"
-		printf '"}\n'
-		rm -f "$_zr_br_b64" "$_zr_br_tar" "$_zr_br_list" "$_zr_br_verb" "$_zr_br_err"
-		return 0
+	_zr_br_root="$_zr_work_dir/restore"
+	if ! mkdir "$_zr_br_root" || ! tar -xzf "$_zr_br_tar" -C "$_zr_br_root" > "$_zr_br_err" 2>&1 ||
+	   [ ! -f "$_zr_br_root/etc/config/zapret2" ] || [ ! -d "$_zr_br_root/etc/zapret2-wrt" ]; then
+		_zr_json_error "failed to stage complete backup"
+		return
 	fi
 
-	"$Z2_CTL" apply --reason backup_restore > "$_zr_br_out" 2>&1
+	"$Z2_CTL" restore-dir "$_zr_br_root" > "$_zr_br_out" 2>&1
 	_zr_br_rc=$?
-	_zr_br_ok="false"
-	[ "$_zr_br_rc" -eq 0 ] && _zr_br_ok="true"
-	printf '{"ok":%s,"restored":true,"applied":%s,"code":%d,"output":"' \
-		"$_zr_br_ok" "$_zr_br_ok" "$_zr_br_rc"
+	_zr_br_ok=false
+	_zr_br_rb=false
+	[ "$_zr_br_rc" -eq 0 ] && _zr_br_ok=true
+	[ "$_zr_br_rc" -eq 2 ] && _zr_br_rb=true
+	printf '{"ok":%s,"restored":%s,"applied":%s,"rolled_back":%s,"code":%d,"output":"' \
+		"$_zr_br_ok" "$_zr_br_ok" "$_zr_br_ok" "$_zr_br_rb" "$_zr_br_rc"
 	_zr_json_escape_file "$_zr_br_out"
 	printf '"}\n'
-	rm -f "$_zr_br_b64" "$_zr_br_tar" "$_zr_br_list" "$_zr_br_verb" "$_zr_br_err" "$_zr_br_out"
+
 }
 
 _zr_method_test_report() {
@@ -1719,9 +1774,25 @@ _zr_method_update_presets() {
 	fi
 }
 
+_zr_load_lock() {
+	for _zr_module in common status tester; do
+		[ -r "$Z2_SHARE_DIR/lib/$_zr_module.sh" ] || return 1
+		. "$Z2_SHARE_DIR/lib/$_zr_module.sh" || return 1
+	done
+}
+
 _zr_dispatch() {
 	_zr_method="$1"
-	_zr_load_input || { _zr_json_error "failed to read request input"; return 0; }
+	_zr_load_input || { _zr_json_error "invalid or incomplete request (32 KiB maximum)"; return 0; }
+	case "$_zr_method" in
+		strategy_apply|upload|list_update|custom_profile_set|fake_upload|backup_export|backup_restore|network_apply|fix_fw4_offload|debug_temp)
+			if ! _zr_load_lock || ! z2_lock_acquire; then
+				_zr_json_error "another operation is in progress or lock unavailable"
+				return
+			fi
+			_zr_locked=1
+			;;
+	esac
 
 	case "$_zr_method" in
 		status) _zr_run_json_passthrough "$Z2_CTL" status --json ;;
@@ -1745,12 +1816,15 @@ _zr_dispatch() {
 		apply) _zr_method_apply ;;
 		rollback) _zr_method_rollback ;;
 		set_toggle) _zr_method_set_toggle ;;
+		upload) _zr_method_upload ;;
+		strategy_apply) _zr_method_strategy_apply ;;
+		network_apply) _zr_method_network_apply ;;
 		list_update) _zr_method_list_update ;;
 		device_action) _zr_method_device_action ;;
 		import_bat) _zr_method_import_bat ;;
 		hook_test) _zr_method_hook_test ;;
 		watchdog_set) _zr_method_watchdog_set ;;
-		fix_fw4_offload) _zr_method_fix_fw4_offload ;;
+		fix_fw4_offload) _zr_method_network_apply ;;
 		custom_profile_set) _zr_method_custom_profile_set ;;
 		fake_upload) _zr_method_fake_upload ;;
 		debug_temp) _zr_method_debug_temp ;;
@@ -1763,6 +1837,7 @@ _zr_dispatch() {
 }
 
 case "${1:-}" in
+	expire-debug) _zr_expire_debug "$2" ;;
 	list)
 		_zr_emit_list
 		;;

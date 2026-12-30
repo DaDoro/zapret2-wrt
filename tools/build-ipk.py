@@ -56,25 +56,8 @@ write_lf_file = _apk.write_lf_file
 sha256_file = _apk.sha256_file
 summarize_staging = _apk.summarize_staging
 
-CORE_POSTINST = (
-    "#!/bin/sh\n"
-    '[ -n "${IPKG_INSTROOT:-}" ] && exit 0\n'
-    "[ -x /etc/uci-defaults/90-zapret2-wrt ] && sh /etc/uci-defaults/90-zapret2-wrt\n"
-    "exit 0\n"
-)
-
-CORE_PRERM = (
-    "#!/bin/sh\n"
-    '[ -n "${IPKG_INSTROOT:-}" ] && exit 0\n'
-    "if [ -x /etc/init.d/zapret2-wrt ]; then\n"
-    "    /etc/init.d/zapret2-wrt stop >/dev/null 2>&1 || true\n"
-    "    /etc/init.d/zapret2-wrt disable >/dev/null 2>&1 || true\n"
-    "fi\n"
-    "if command -v nft >/dev/null 2>&1; then\n"
-    "    nft delete table inet zapret2_wrt >/dev/null 2>&1 || true\n"
-    "fi\n"
-    "exit 0\n"
-)
+CORE_POSTINST = _apk.CORE_SETUP
+CORE_PRERM = _apk.CORE_REMOVE
 
 CORE_CONFFILES = "/etc/config/zapret2\n"
 
@@ -124,7 +107,7 @@ def _new_tarinfo(name: str, *, mode: int, is_dir: bool = False, size: int = 0) -
 def _gzip_bytes(raw: bytes) -> bytes:
     """Compress raw bytes deterministically with gzip mtime=0 and empty filename."""
     buf = io.BytesIO()
-    with gzip.GzipFile(filename="", mode="wb", fileobj=buf, mtime=0) as gz:
+    with gzip.GzipFile(filename="", mode="wb", fileobj=buf, compresslevel=9, mtime=0) as gz:
         gz.write(raw)
     return buf.getvalue()
 
@@ -145,7 +128,7 @@ def build_control_text(
     package: str,
     version: str,
     arch: str,
-    installed_size_kib: int,
+    installed_size_bytes: int,
     conflicts: bool,
 ) -> str:
     """Render opkg control metadata with LF endings and trailing newline."""
@@ -164,7 +147,7 @@ def build_control_text(
                 "Maintainer: zapret2-wrt contributors",
                 "License: MIT",
                 "URL: https://github.com/bol-van/zapret2",
-                f"Installed-Size: {installed_size_kib}",
+                f"Installed-Size: {installed_size_bytes}",
                 "Description: OpenWrt zapret2 (nfqws2 + Lua) engine with Flowseal 2.0+ presets",
             ]
         )
@@ -178,7 +161,7 @@ def build_control_text(
             "Maintainer: zapret2-wrt contributors",
             "License: MIT",
             "URL: https://github.com/bol-van/zapret2",
-            f"Installed-Size: {installed_size_kib}",
+            f"Installed-Size: {installed_size_bytes}",
             "Description: LuCI web interface for zapret2-wrt (Flowseal presets, lists, diagnostics)",
         ]
     return "\n".join(lines) + "\n"
@@ -411,14 +394,12 @@ def main(argv: list[str] | None = None) -> int:
             print("Check-only mode complete (.ipk archive not written).")
             return 0
 
-        installed_size_kib = (
-            (summary["total_bytes"] + 1023) // 1024 if summary["total_bytes"] > 0 else 0
-        )
+        installed_size_bytes = summary["total_bytes"]
         control_text = build_control_text(
             package=package,
             version=args.version,
             arch=arch,
-            installed_size_kib=installed_size_kib,
+            installed_size_bytes=installed_size_bytes,
             conflicts=args.conflicts,
         )
 

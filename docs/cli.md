@@ -13,8 +13,8 @@ description: "Полная таблица команд zapret2-ctl, секции
 | --- | --- |
 | `zapret2-ctl render` | Подготовить runtime-списки и сгенерировать `args.conf` и `ports.env` |
 | `zapret2-ctl validate [args] [ports]` | Проверить конфиг через `nfqws2 --dry-run` и `--interpreter` |
-| `zapret2-ctl apply [--reason <text>]` | Валидация, снимок `last-good/`, атомарное применение, проверка и авто-откат при сбое |
-| `zapret2-ctl rollback` | Восстановить снимок `last-good/` и перезапустить службу |
+| `zapret2-ctl apply [--reason <text>]` | Проверить и применить конфигурацию. При сбое запуска попытаться восстановить подтверждённый снимок |
+| `zapret2-ctl rollback` | Восстановить предыдущий проверенный снимок и проверить службу после запуска |
 | `zapret2-ctl start\|stop\|restart\|reload` | Управление службой через init-скрипт |
 | `zapret2-ctl nft-start\|nft-stop\|nft-reload` | Управление таблицей `inet zapret2_wrt` в `nftables` |
 | `zapret2-ctl status [--json]` | Текущий статус (текст или JSON `schema: 1`) |
@@ -53,9 +53,28 @@ zapret2-ctl devices exclude AA:BB:CC:DD:EE:FF
 zapret2-ctl list clean /etc/zapret2-wrt/lists/list-general-user.txt
 zapret2-ctl apply --reason lists_cleanup
 
-# Ручной откат на последний рабочий снимок
+# Ручной откат на предыдущий проверенный снимок
 zapret2-ctl rollback
 ```
+
+## Применение и восстановление
+
+Команда `validate` работает во временном каталоге. При применении контроллер проверяет аргументы и Lua, затем перезапускает службу и проверяет процесс, регистрацию очереди и правила nft. Для ручного отката используется `previous/`, а при единственном подтверждённом снимке — `last-good/`. Снимок включает UCI, пользовательские файлы и скачанные пресеты. Файлы, добавленные позже, при возврате снимка удаляются. Сохраните отдельный архив перед изменениями и ограничьте к нему доступ, поскольку в нём могут быть секреты из хуков.
+
+| Код `apply` или `rollback` | Результат |
+| --- | --- |
+| 0 | Операция успешна |
+| 1 | Изменение отклонено до запуска |
+| 2 | Запуск не удался, возврат подтверждён |
+| 3 | Возврат не подтверждён. Проверьте `zapret2-ctl status` и `logread` |
+
+Сравнение стратегий временно отключает обработку трафика для всех устройств. Команда `zapret2-ctl test start --mode current` проверяет запущенную стратегию без перезапуска. Изменения исключений устройств при работающей службе действуют для новых соединений. У уже открытых соединений могут сохраниться прежние метки.
+
+Для автоматических обновлений cron вызывает `zapret2-ctl update due` раз в час. С момента последней успешной проверки в текущей загрузке должно пройти не меньше `auto_update_interval` часов. Версия и содержимое скачанного набора сверяются перед установкой. Lua поставляется с ядром. Если требуемые скрипты отличаются, сначала обновите пакет ядра.
+
+## Поддерживаемые BAT-файлы
+
+Оба конвертера разбирают аргументы запуска `winws2.exe`. Они поддерживают продолжения строк через `^`, блоки `--template`, `--name` и разделители `--new`. Нужен хотя бы один профиль. Из каталога `%LISTS%` поддерживаются пары системных и пользовательских файлов `list-general`, `list-google`, `list-exclude`, `ipset-exclude` и файл `ipset-all.txt`. Незнакомые списки и неподставленные переменные приводят к ошибке. Проверка нового импорта выполняется до замены локального пресета или `custom.profile`.
 
 ## Схема `/etc/config/zapret2`
 
@@ -64,7 +83,7 @@ zapret2-ctl rollback
 ```text
 config main 'main'
 	option enabled '1'
-	option mode 'preset'                     # preset | custom
+	option mode 'preset'                     # preset | expert
 	option preset 'general_ALT13'
 	option autohostlist '0'
 	option debug_log '0'
@@ -80,7 +99,6 @@ config flowseal 'flowseal'
 
 config network 'network'
 	option flowoffload 'hardware'            # hardware | software | none
-	option auto_ports '1'
 	option extra_ports_tcp ''
 	option extra_ports_udp ''
 	option pkt_out_tcp '20'
@@ -126,10 +144,12 @@ config updates 'updates'
                               #   ipset-all-user.txt, ipset-exclude-user.txt, autohostlist.txt
   fakes/                      #   Пользовательские .bin-фейки (загрузка через UI ≤ 16 KiB)
   lua/                        #   Пользовательские Lua-скрипты
-  presets/                    #   Обновлённые пресеты и импортированные стратегии
+  presets/                    #   Скачанные пресеты, списки и фейки
+  imports/                    #   Локальные .preset с приоритетом по имени
   custom.profile              #   Профиль режима эксперта
   hooks.d/                    #   Исполняемые скрипты уведомлений (*.sh)
-  last-good/                  #   Снимок последней рабочей конфигурации для rollback
+  last-good/                  #   Последний подтверждённый снимок
+  previous/                   #   Предыдущий подтверждённый снимок
 /var/run/zapret2/             # Runtime-каталог (tmpfs в RAM):
   args.conf                   #   Отрендеренные аргументы nfqws2
   ports.env                   #   Активные порты и метаданные стратегии
@@ -147,4 +167,4 @@ config updates 'updates'
 Благодаря этому пользовательские списки, фейки, Lua-скрипты, обновлённые пресеты, `custom.profile`, хуки `hooks.d/` и снимок `last-good/` сохраняются и при обновлении пакета (`apk`/`opkg`), и при перепрошивке OpenWrt (`sysupgrade`).
 
 !!! tip "Автоматизация через `ubus`"
-    Все операции `zapret2-ctl` доступны также через `ubus`-объект `zapret2` (34 метода) и события `zapret2.event`. Подробнее — в разделе [API и хуки](INTEGRATION.md).
+    Все операции `zapret2-ctl` доступны также через `ubus`-объект `zapret2` (37 методов) и события `zapret2.event`. Подробнее — в разделе [API и хуки](INTEGRATION.md).

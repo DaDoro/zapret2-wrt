@@ -345,7 +345,8 @@ _z2_bat_parse_awk() {
 					if (seen_dedup[block_key SUBSEP dkey]++) return ""
 					return repl
 				}
-				return format_flag_value(SF_FLAG, "{{LISTS_DIR}}/" rel, 0)
+				print "bat_import: unsupported list reference: " rel > "/dev/stderr"
+				exit 1
 			}
 		}
 
@@ -754,6 +755,12 @@ _z2_bat_parse_awk() {
 			}
 		}
 
+		check = preset_text
+		gsub(/\{\{(LUA_DIR|FAKES_DIR|LIST_GENERAL|LIST_GOOGLE|LIST_EXCLUDE|IPSET_ALL|IPSET_EXCLUDE|AUTOHOSTLIST|GAME_FILTER_TCP|GAME_FILTER_UDP)\}\}/, "", check)
+		if (check ~ /\{\{[[:alnum:]_]+\}\}/ || check ~ /%[[:alpha:]_][[:alnum:]_]*%/) {
+			print "bat_import: unsupported placeholder" > "/dev/stderr"
+			exit 1
+		}
 		if (out_format == "json") {
 			tags_json = ""
 			for (i = 1; i <= ntags; i++) {
@@ -779,7 +786,7 @@ _z2_bat_parse_awk() {
 	}' "$_zbp_file"
 }
 
-z2_import_bat() {
+z2_import_bat() (
 	_zb_input=""
 	_zb_name=""
 	_zb_id=""
@@ -879,13 +886,12 @@ z2_import_bat() {
 		[ -n "$_zb_id" ] || _zb_id="$_zb_save_id"
 	fi
 
-	_zb_tmp_dir="${TMPDIR:-/tmp}"
-	_zb_tmp_in="${_zb_tmp_dir}/z2_bat_in.$$"
-	_zb_tmp_out="${_zb_tmp_dir}/z2_bat_out.$$"
-	_zb_tmp_uci="${_zb_tmp_dir}/z2_bat_uci.$$"
-	_zb_tmp_args="${_zb_tmp_dir}/z2_bat_args.$$"
-	_zb_tmp_ports="${_zb_tmp_dir}/z2_bat_ports.$$"
-	_zb_tmp_etc="${_zb_tmp_dir}/z2_bat_etc.$$"
+	_zb_tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/z2-import.XXXXXX")" || exit 1
+	_zb_tmp_in="$_zb_tmp_dir/input"
+	_zb_tmp_uci="$_zb_tmp_dir/zapret2"
+	_zb_tmp_etc="$_zb_tmp_dir/etc"
+	_zb_dest_tmp=""
+	trap 'rm -rf "$_zb_tmp_dir"; [ -z "$_zb_dest_tmp" ] || rm -f "$_zb_dest_tmp"' EXIT
 
 	if [ "$_zb_input" = "-" ]; then
 		cat > "$_zb_tmp_in" || {
@@ -907,171 +913,42 @@ z2_import_bat() {
 		_zb_source="$_zb_input"
 	fi
 
-	_zb_can_validate=0
-	if command -v z2_render >/dev/null 2>&1 && command -v z2_validate >/dev/null 2>&1; then
-		if [ -x "${Z2_NFQWS2:-}" ] || command -v "${Z2_NFQWS2:-/usr/bin/nfqws2}" >/dev/null 2>&1; then
-			_zb_can_validate=1
-		fi
-	fi
-
 	case "$_zb_mode" in
-		preview)
-			_z2_bat_parse_awk "$_zb_tmp_in" "$_zb_source" "$_zb_name" "$_zb_id" "preset"
-			_zb_rc=$?
-			rm -f "$_zb_tmp_in"
-			return "$_zb_rc"
-			;;
-		json)
-			_z2_bat_parse_awk "$_zb_tmp_in" "$_zb_source" "$_zb_name" "$_zb_id" "json"
-			_zb_rc=$?
-			rm -f "$_zb_tmp_in"
-			return "$_zb_rc"
+		preview|json)
+			[ "$_zb_mode" != preview ] || _zb_mode=preset
+			_z2_bat_parse_awk "$_zb_tmp_in" "$_zb_source" "$_zb_name" "$_zb_id" "$_zb_mode"
+			exit $?
 			;;
 		save-preset)
-			if ! _z2_bat_parse_awk "$_zb_tmp_in" "$_zb_source" "$_zb_name" "$_zb_id" "preset" > "$_zb_tmp_out"; then
-				rm -f "$_zb_tmp_in" "$_zb_tmp_out"
-				return 1
-			fi
-			rm -f "$_zb_tmp_in"
-
-			_zb_dest_dir="$Z2_ETC_DIR/presets"
-			_zb_dest="${_zb_dest_dir}/${_zb_save_id}.preset"
-			_zb_dest_tmp="${_zb_dest_dir}/.${_zb_save_id}.preset.tmp.$$"
-			mkdir -p "$_zb_dest_dir" || {
-				printf 'bat_import: failed to create directory: %s\n' "$_zb_dest_dir" >&2
-				rm -f "$_zb_tmp_out"
-				return 1
-			}
-			mv -f "$_zb_tmp_out" "$_zb_dest_tmp" 2>/dev/null || {
-				cp "$_zb_tmp_out" "$_zb_dest_tmp" || {
-					rm -f "$_zb_tmp_out" "$_zb_dest_tmp"
-					return 1
-				}
-				rm -f "$_zb_tmp_out"
-			}
-			mv -f "$_zb_dest_tmp" "$_zb_dest" || {
-				rm -f "$_zb_dest_tmp"
-				return 1
-			}
-
-			if [ "$_zb_can_validate" -eq 1 ]; then
-				_zb_tmp_lists="${_zb_tmp_dir}/z2_bat_lists.$$"
-				if command -v z2_prepare_lists >/dev/null 2>&1; then
-					mkdir -p "$_zb_tmp_lists" || { rm -f "$_zb_dest"; return 1; }
-					z2_prepare_lists "$_zb_tmp_lists" || { rm -f "$_zb_dest"; rm -rf "$_zb_tmp_lists"; return 1; }
-				fi
-				_z2_bat_make_temp_uci "$_zb_tmp_uci" "preset" "$_zb_save_id" || {
-					rm -f "$_zb_dest" "$_zb_tmp_uci"
-					rm -rf "$_zb_tmp_lists"
-					return 1
-				}
-				if ! Z2_LISTS_DIR="$_zb_tmp_lists" Z2_UCI_FILE="$_zb_tmp_uci" z2_render "$_zb_tmp_args" "$_zb_tmp_ports" || \
-				   ! Z2_LISTS_DIR="$_zb_tmp_lists" Z2_UCI_FILE="$_zb_tmp_uci" z2_validate "$_zb_tmp_args" "$_zb_tmp_ports"
-				then
-					rm -f "$_zb_dest" "$_zb_tmp_uci" "$_zb_tmp_args" "$_zb_tmp_ports"
-					rm -rf "$_zb_tmp_lists"
-					printf 'bat_import: validation failed for preset: %s\n' "$_zb_save_id" >&2
-					return 1
-				fi
-				rm -f "$_zb_tmp_uci" "$_zb_tmp_args" "$_zb_tmp_ports"
-				rm -rf "$_zb_tmp_lists"
-			fi
-
-			printf '%s\n' "$_zb_dest"
-			return 0
+			_zb_dest="$Z2_ETC_DIR/imports/$_zb_save_id.preset"
+			_zb_id="$_zb_save_id"
 			;;
 		save-custom)
-			_zb_dest_dir="$Z2_ETC_DIR"
-			_zb_dest="${_zb_dest_dir}/custom.profile"
-			_zb_dest_tmp="${_zb_dest_dir}/.custom.profile.tmp.$$"
-			mkdir -p "$_zb_dest_dir" || {
-				printf 'bat_import: failed to create directory: %s\n' "$_zb_dest_dir" >&2
-				rm -f "$_zb_tmp_in"
-				return 1
-			}
-
-			if command -v z2_render >/dev/null 2>&1; then
-				if ! _z2_bat_parse_awk "$_zb_tmp_in" "$_zb_source" "$_zb_name" "custom_import_tmp" "preset" > "$_zb_tmp_out"; then
-					rm -f "$_zb_tmp_in" "$_zb_tmp_out"
-					return 1
-				fi
-				rm -f "$_zb_tmp_in"
-
-				mkdir -p "$_zb_tmp_etc/presets" || {
-					rm -f "$_zb_tmp_out"
-					rm -rf "$_zb_tmp_etc"
-					return 1
-				}
-				mv -f "$_zb_tmp_out" "$_zb_tmp_etc/presets/custom_import_tmp.preset" || {
-					rm -f "$_zb_tmp_out"
-					rm -rf "$_zb_tmp_etc"
-					return 1
-				}
-				_z2_bat_make_temp_uci "$_zb_tmp_uci" "preset" "custom_import_tmp" || {
-					rm -f "$_zb_tmp_uci"
-					rm -rf "$_zb_tmp_etc"
-					return 1
-				}
-				_zb_saved_autohost="${Z2_AUTOHOSTLIST_FILE:-$Z2_ETC_DIR/lists/autohostlist.txt}"
-				if ! Z2_ETC_DIR="$_zb_tmp_etc" \
-					Z2_AUTOHOSTLIST_FILE="$_zb_saved_autohost" \
-					Z2_UCI_FILE="$_zb_tmp_uci" \
-					z2_render "$_zb_tmp_args" "$_zb_tmp_ports"
-				then
-					rm -f "$_zb_tmp_uci" "$_zb_tmp_args" "$_zb_tmp_ports"
-					rm -rf "$_zb_tmp_etc"
-					return 1
-				fi
-				rm -f "$_zb_tmp_ports"
-				rm -rf "$_zb_tmp_etc"
-				awk '
-					substr($0, 1, 7) == "--qnum=" { next }
-					{ print }
-				' "$_zb_tmp_args" > "$_zb_dest_tmp" || {
-					rm -f "$_zb_tmp_uci" "$_zb_tmp_args" "$_zb_dest_tmp"
-					return 1
-				}
-				rm -f "$_zb_tmp_args"
-			else
-				if ! _z2_bat_parse_awk "$_zb_tmp_in" "$_zb_source" "$_zb_name" "$_zb_id" "custom_raw" > "$_zb_dest_tmp"; then
-					rm -f "$_zb_tmp_in" "$_zb_dest_tmp"
-					return 1
-				fi
-				rm -f "$_zb_tmp_in"
-			fi
-
-			mv -f "$_zb_dest_tmp" "$_zb_dest" || {
-				rm -f "$_zb_tmp_uci" "$_zb_dest_tmp"
-				return 1
-			}
-
-			if [ "$_zb_can_validate" -eq 1 ]; then
-				_zb_tmp_lists="${_zb_tmp_dir}/z2_bat_lists.$$"
-				if command -v z2_prepare_lists >/dev/null 2>&1; then
-					mkdir -p "$_zb_tmp_lists" || { rm -f "$_zb_dest"; return 1; }
-					z2_prepare_lists "$_zb_tmp_lists" || { rm -f "$_zb_dest"; rm -rf "$_zb_tmp_lists"; return 1; }
-				fi
-				_z2_bat_make_temp_uci "$_zb_tmp_uci" "expert" "" || {
-					rm -f "$_zb_dest" "$_zb_tmp_uci"
-					rm -rf "$_zb_tmp_lists"
-					return 1
-				}
-				if ! Z2_LISTS_DIR="$_zb_tmp_lists" Z2_UCI_FILE="$_zb_tmp_uci" z2_render "$_zb_tmp_args" "$_zb_tmp_ports" || \
-				   ! Z2_LISTS_DIR="$_zb_tmp_lists" Z2_UCI_FILE="$_zb_tmp_uci" z2_validate "$_zb_tmp_args" "$_zb_tmp_ports"
-				then
-					rm -f "$_zb_dest" "$_zb_tmp_uci" "$_zb_tmp_args" "$_zb_tmp_ports"
-					rm -rf "$_zb_tmp_lists"
-					printf 'bat_import: validation failed for custom.profile\n' >&2
-					return 1
-				fi
-				rm -f "$_zb_tmp_uci" "$_zb_tmp_args" "$_zb_tmp_ports"
-				rm -rf "$_zb_tmp_lists"
-			else
-				rm -f "$_zb_tmp_uci"
-			fi
-
-			printf '%s\n' "$_zb_dest"
-			return 0
+			_zb_dest="$Z2_ETC_DIR/custom.profile"
+			_zb_id=custom_import_tmp
 			;;
 	esac
-}
+	mkdir -p "$_zb_tmp_etc/imports" || exit 1
+	for _zb_item in lists presets fakes; do
+		ln -s "$Z2_ETC_DIR/$_zb_item" "$_zb_tmp_etc/$_zb_item" || exit 1
+	done
+	_zb_candidate="$_zb_tmp_etc/imports/$_zb_id.preset"
+	_z2_bat_parse_awk "$_zb_tmp_in" "$_zb_source" "$_zb_name" "$_zb_id" preset > "$_zb_candidate" || exit 1
+	_z2_bat_make_temp_uci "$_zb_tmp_uci" preset "$_zb_id" || exit 1
+	if [ "$_zb_mode" = save-custom ]; then
+		Z2_AUTOHOSTLIST_FILE="${Z2_AUTOHOSTLIST_FILE:-$Z2_ETC_DIR/lists/autohostlist.txt}"
+		Z2_ETC_DIR="$_zb_tmp_etc" Z2_UCI_FILE="$_zb_tmp_uci" \
+			z2_render "$_zb_tmp_dir/args" "$_zb_tmp_dir/ports" || exit 1
+		_zb_candidate="$_zb_tmp_etc/custom.profile"
+		awk '!/^--qnum=/' "$_zb_tmp_dir/args" > "$_zb_candidate" || exit 1
+		_z2_bat_make_temp_uci "$_zb_tmp_uci" expert "" || exit 1
+	fi
+	_z2_prepare "$_zb_tmp_dir/check" "$_zb_tmp_etc" "$_zb_tmp_uci" || {
+		printf 'bat_import: validation failed for %s\n' "$_zb_dest" >&2
+		exit 1
+	}
+	z2_migrate_imports && mkdir -p "${_zb_dest%/*}" || exit 1
+	_zb_dest_tmp="$(mktemp "${_zb_dest}.tmp.XXXXXX")" || exit 1
+	cp "$_zb_candidate" "$_zb_dest_tmp" && mv -f "$_zb_dest_tmp" "$_zb_dest" || exit 1
+	printf '%s\n' "$_zb_dest"
+)

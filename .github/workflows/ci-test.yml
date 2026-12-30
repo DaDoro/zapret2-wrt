@@ -27,46 +27,34 @@ jobs:
       - name: Install pytest
         run: python -m pip install --upgrade pip pytest pyyaml
 
-      - name: Run unit tests
-        run: pytest -v
+      - name: Run fast tests with local fixtures
+        run: pytest -v tests/test_converter.py tests/test_render_and_dryrun.py -k 'not real_flowseal'
+
+      - name: Prepare pinned Docker fixtures
+        run: |
+          set -euo pipefail
+          nginx=nginx@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
+          alpine=alpine@sha256:2dea97a48e36f00d50cb2bb9dda99384da355affd1e2041e85dcf20321d9cc83
+          docker pull "$nginx"
+          docker pull "$alpine"
+          docker tag "$nginx" nginx:1.27-alpine
+          docker tag "$alpine" alpine:edge
 
       - name: Download and verify zapret2 openwrt-embedded release
         id: zapret2
         env:
-          FALLBACK_TAG: v1.0.9
-          GH_TOKEN: ${{ github.token }}
+          TAG: v1.0.9
         run: |
           set -euo pipefail
           WORKDIR="$RUNNER_TEMP/zapret2"
-          mkdir -p "$WORKDIR/extract" "$WORKDIR/lua"
-
-          TAG="$(python - <<'PY'
-          import json
-          import os
-          import urllib.request
-
-          fallback = os.environ["FALLBACK_TAG"]
-          url = "https://api.github.com/repos/bol-van/zapret2/releases/latest"
-          req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json"})
-          token = os.environ.get("GH_TOKEN")
-          if token:
-              req.add_header("Authorization", f"Bearer {token}")
-          try:
-              with urllib.request.urlopen(req, timeout=20) as resp:
-                  data = json.load(resp)
-                  tag = (data.get("tag_name") or "").strip()
-                  print(tag or fallback)
-          except Exception:
-              print(fallback)
-          PY
-          )"
-          echo "Using zapret2 release tag: ${TAG}"
-
+          mkdir -p "$WORKDIR/extract" "$WORKDIR/lua" .cache
           BASE_URL="https://github.com/bol-van/zapret2/releases/download/${TAG}"
           TARBALL="zapret2-${TAG}-openwrt-embedded.tar.gz"
           curl -fSL --retry 3 -o "$WORKDIR/$TARBALL" "${BASE_URL}/${TARBALL}"
           curl -fSL --retry 3 -o "$WORKDIR/sha256sum.txt" "${BASE_URL}/sha256sum.txt"
 
+          echo "7a4e11eba9ba0927581db591b5055e56bbca8376f43e7bd2b6a9fa696b753be0  $WORKDIR/$TARBALL" | sha256sum -c -
+          cp "$WORKDIR/$TARBALL" .cache/
           tar -tzf "$WORKDIR/$TARBALL" > "$WORKDIR/tar_list.txt"
           NFQWS_MEMBER="$(grep -E '(^|/)binaries/linux-x86_64/nfqws2$' "$WORKDIR/tar_list.txt" | head -n1)"
           if [ -z "$NFQWS_MEMBER" ]; then
@@ -103,29 +91,50 @@ jobs:
           done
           gunzip -f "$WORKDIR/lua/"*.lua.gz
 
-          echo "tarball=$WORKDIR/$TARBALL" >> "$GITHUB_OUTPUT"
-          echo "nfqws2=${NFQWS_BIN}" >> "$GITHUB_OUTPUT"
-          echo "lua_dir=$WORKDIR/lua" >> "$GITHUB_OUTPUT"
+          {
+            echo "tarball=$WORKDIR/$TARBALL"
+            echo "nfqws2=${NFQWS_BIN}"
+            echo "lua_dir=$WORKDIR/lua"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Shallow clone Flowseal/zapret-discord-youtube
         run: |
           set -euo pipefail
-          rm -rf "$RUNNER_TEMP/flowseal"
-          git clone --depth 1 https://github.com/Flowseal/zapret-discord-youtube.git "$RUNNER_TEMP/flowseal"
+          git init .cache/flowseal
+          git -C .cache/flowseal fetch --depth 1 https://github.com/Flowseal/zapret-discord-youtube.git 88eb5d4a216c6d68ca3acd23a331038b52d3b889
+          git -C .cache/flowseal checkout --detach FETCH_HEAD
 
       - name: Convert Flowseal presets and validate with nfqws2 dry-run
         id: flowseal_bundle
         run: |
           set -euo pipefail
-          BUNDLE_DIR="$RUNNER_TEMP/flowseal-bundle"
+          BUNDLE_DIR="$GITHUB_WORKSPACE/.cache/bundle"
           python tools/flowseal-converter/convert.py \
-            --input "$RUNNER_TEMP/flowseal" \
+            --input .cache/flowseal \
             --output "$BUNDLE_DIR"
           python tools/flowseal-converter/validate_dryrun.py \
             --bundle "$BUNDLE_DIR" \
             --nfqws2 "${{ steps.zapret2.outputs.nfqws2 }}" \
-            --zapret2-lua "${{ steps.zapret2.outputs.lua_dir }}"
+            --zapret2-lua "${{ steps.zapret2.outputs.lua_dir }}" --full-matrix
           echo "bundle_dir=$BUNDLE_DIR" >> "$GITHUB_OUTPUT"
+
+      - name: Require all integration tests (including Docker and Node)
+        run: |
+          set -euo pipefail
+          pytest -v -rs --junitxml="$RUNNER_TEMP/results.xml"
+          python - "$RUNNER_TEMP/results.xml" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+          report = ET.parse(sys.argv[1])
+          skipped = [t.get("name") for t in report.findall(".//testcase[skipped]")]
+          if skipped:
+              raise SystemExit(f"Mandatory tests skipped: {skipped}")
+          PY
+
+      - name: Signed r1 to r2 upgrade and real ubus on three clean OpenWrt rootfs
+        run: |
+          python tests/openwrt_delivery.py
+          python tests/openwrt_backup.py
 
       - name: Packaging smoke test and flash budget check
         run: |

@@ -18,9 +18,11 @@ function stateMeta(st) {
 }
 
 function targetBadge(t) {
-	if (t.ok)
+	if (t.ok && t.completed !== false)
 		return E('span', { 'class': 'z2-badge ok' }, _('OK'));
 	var r = String(t.reason || '').toLowerCase();
+	if (t.responded && r.indexOf('http_') === 0)
+		return E('span', { 'class': 'z2-badge warn' }, _('HTTP response'));
 	if (r.indexOf('timeout') !== -1 || r.indexOf('timed') !== -1)
 		return E('span', { 'class': 'z2-badge warn' }, _('Timeout'));
 	if (r.indexOf('tls') !== -1 || r.indexOf('ssl') !== -1 || r.indexOf('reset') !== -1 || r.indexOf('rst') !== -1)
@@ -50,6 +52,15 @@ function deltaBadge(delta, isBaseline) {
 	return E('span', { 'class': 'z2-badge muted' }, '0');
 }
 
+function canRecommend(st, row) {
+	return st.state === 'completed' && st.restored === true && !st.is_running &&
+		!st.error && !st.restore_error && st.mode !== 'current' &&
+		row.valid === true && row.mode === 'preset' && row.id && row.id !== 'custom' &&
+		!row.is_baseline && Number(row.passed) > 0 && Number(row.delta) > 0 &&
+		Number(row.passed) > Number(st.baseline_score) &&
+		(st.initial_score == null || Number(row.passed) > Number(st.initial_score));
+}
+
 function rowKey(row) {
 	return [row.id || '', row.youtube_ws || '', row.is_baseline ? 'b' : 'p'].join('|');
 }
@@ -77,20 +88,7 @@ return view.extend({
 			btn.disabled = true;
 			btn.textContent = _('Applying...');
 		}
-		var chain = api.setToggle('preset', id).then(function(r) {
-			r = r || {};
-			if (!r.ok)
-				throw new Error(api.extractError(r));
-			if (ws) {
-				return api.setToggle('youtube_ws', ws).then(function(r2) {
-					r2 = r2 || {};
-					if (!r2.ok)
-						throw new Error(api.extractError(r2));
-				});
-			}
-		}).then(function() {
-			return api.apply('tester');
-		}).then(function(res) {
+		var chain = api.strategyApply({ mode: 'preset', preset: id, youtube_ws: ws }).then(function(res) {
 			res = res || {};
 			if (res.ok)
 				api.notifySuccess(_('Strategy %s applied').format(id));
@@ -161,11 +159,26 @@ return view.extend({
 			var cur = st.current_name + (st.current_ws ? ' [' + st.current_ws + ']' : '');
 			progText = progText ? (progText + ' — ' + cur) : cur;
 		}
-		if (!running && st.restored === true && state !== 'idle')
-			progText = progText ? (progText + ' · ' + _('Original strategy restored')) : _('Original strategy restored');
+		var results = Array.isArray(st.results) ? st.results : [];
+		var winner = results.find(function(row) {
+			return canRecommend(st, row) && row.id === st.best_strategy &&
+				(row.youtube_ws || '') === (st.best_youtube_ws || '') &&
+				Number(row.passed) === Number(st.best_score) && Number(st.best_delta) > 0;
+		});
+		if (st.initial_score != null)
+			progText += ' · ' + _('Original strategy %d/%d').format(st.initial_score, st.total_targets);
+		if (!running && state !== 'idle') {
+			if (st.error)
+				progText += ' · ' + _('Test failed at %s').format(st.error);
+			if (st.restored === false)
+				progText += ' · ' + _('Recovery could not be verified.') + ' ' + (st.restore_error || '');
+			else if (st.restored === true)
+				progText += ' · ' + _('Original strategy restored');
+			if (st.restored === true && state === 'completed' && !winner)
+				progText += ' · ' + _('No advantage detected.');
+		}
 		r.progressLabel.textContent = progText;
-
-		if (st.best_strategy) {
+		if (winner) {
 			r.winnerBar.classList.remove('z2-hidden');
 			var wInfo = [
 				E('strong', {}, st.best_name || st.best_strategy),
@@ -193,8 +206,7 @@ return view.extend({
 			dom.content(r.winnerBar, []);
 		}
 
-		var results = Array.isArray(st.results) ? st.results : [];
-		r.exportBtn.disabled = results.length === 0;
+		r.exportBtn.disabled = running || results.length === 0;
 		if (results.length === 0) {
 			dom.content(r.resultsWrap, E('div', { 'class': 'z2-muted' },
 				running ? _('Waiting for first probe result...') : _('No test results yet. Choose a mode and start a test.')));
@@ -223,14 +235,19 @@ return view.extend({
 				var detailsBtn = E('button', {
 					'type': 'button',
 					'class': 'btn cbi-button',
-					'click': function() {
+					'aria-expanded': String(expanded),
+					'data-row': i,
+					'click': function(ev) {
+						var index = ev.currentTarget.getAttribute('data-row');
 						self.expanded[rk] = !self.expanded[rk];
 						self.updateView(self.data);
+						var button = r.resultsWrap.querySelector('button[data-row="' + index + '"]');
+						if (button) button.focus();
 					}
 				}, expanded ? _('Hide') : _('Details'));
 
 				var actions = [detailsBtn];
-				if (!row.is_baseline && row.valid !== false && row.mode !== 'current' && row.id) {
+				if (canRecommend(st, row)) {
 					actions.push(E('button', {
 						'type': 'button',
 						'class': 'btn cbi-button cbi-button-apply',
@@ -255,7 +272,7 @@ return view.extend({
 							E('span', { 'class': 'z2-muted' }, '%d%%'.format(rpct))
 						])
 					]),
-					E('td', {}, deltaBadge(row.delta, row.is_baseline)),
+					E('td', {}, deltaBadge(row.delta, row.is_baseline || st.restored == null)),
 					E('td', { 'class': 'z2-mono' }, _('%d ms').format(Number(row.avg_ms) || 0)),
 					E('td', {}, E('div', { 'class': 'z2-btn-row' }, actions))
 				]));
@@ -271,7 +288,7 @@ return view.extend({
 								E('td', { 'style': 'font-weight:600' }, t.key || '—'),
 								E('td', { 'class': 'z2-mono', 'style': 'word-break:break-all' }, t.url || '—'),
 								E('td', {}, targetBadge(t)),
-								E('td', { 'class': 'z2-mono' }, t.code != null && t.code !== '' ? String(t.code) : '—'),
+								E('td', { 'class': 'z2-mono' }, Number(t.code) > 0 ? String(t.code) : '—'),
 								E('td', { 'class': 'z2-mono' }, _('%d ms').format(Number(t.ms) || 0)),
 								E('td', { 'class': 'z2-muted' }, t.reason || '—')
 							]);
@@ -298,7 +315,7 @@ return view.extend({
 		}
 
 		dom.content(r.resultsWrap, E('div', { 'class': 'z2-table-wrap' }, [
-			E('table', { 'class': 'z2-table' }, [
+			E('table', { 'class': 'z2-table z2-test-results' }, [
 				E('thead', {}, E('tr', {}, [
 					E('th', {}, _('Strategy')),
 					E('th', {}, _('Score')),
@@ -325,24 +342,40 @@ return view.extend({
 			: 'quick';
 
 		var modeLabels = {
-			current: _('Current Strategy'),
-			quick: _('Quick (Top Presets)'),
+			current: _('Current'),
+			quick: _('Quick'),
 			all: _('All Presets'),
-			youtube: _('YouTube / googlevideo'),
+			youtube: _('YouTube'),
 			custom: _('Custom Domains')
 		};
+		var modeDescriptions = {
+			current: _('Test the running strategy without restarting the service.'),
+			quick: _('Compare commonly used presets.'),
+			all: _('Compare all installed presets.'),
+			youtube: _('Compare presets and YouTube settings.'),
+			custom: _('Compare common presets on your own URLs.')
+		};
+		var modeHint = E('div', { 'class': 'z2-muted' }, modeDescriptions[this.selectedMode]);
+		var warning = E('div', {
+			'class': 'z2-alert is-warn' + (this.selectedMode === 'current' ? ' z2-hidden' : '')
+		}, _('Traffic processing will be interrupted for all devices during comparison.'));
 
 		var modeBtns = MODES.map(function(id) {
 			var btn = E('button', {
 				'type': 'button',
+				'aria-pressed': String(self.selectedMode === id),
 				'class': 'z2-mode-card' + (self.selectedMode === id ? ' is-active' : ''),
 				'disabled': self.isReadonly ? 'disabled' : null,
 				'click': function() {
 					if (self.isRunning || self.isReadonly)
 						return;
 					self.selectedMode = id;
-					for (var i = 0; i < modeBtns.length; i++)
+					for (var i = 0; i < modeBtns.length; i++) {
 						modeBtns[i].classList.toggle('is-active', modeBtns[i]._mode === id);
+						modeBtns[i].setAttribute('aria-pressed', String(modeBtns[i]._mode === id));
+					}
+					modeHint.textContent = modeDescriptions[id];
+					warning.classList.toggle('z2-hidden', id === 'current');
 					customField.classList.toggle('z2-hidden', id !== 'custom');
 				}
 			}, modeLabels[id]);
@@ -351,6 +384,7 @@ return view.extend({
 		});
 
 		var timeoutSelect = E('select', {
+			'id': 'z2-test-timeout',
 			'class': 'cbi-input-select',
 			'style': 'width:auto',
 			'disabled': this.isReadonly ? 'disabled' : null
@@ -362,6 +396,7 @@ return view.extend({
 			: '4';
 
 		var customTextarea = E('textarea', {
+			'id': 'z2-test-urls',
 			'class': 'z2-textarea',
 			'rows': '5',
 			'style': 'min-height:110px',
@@ -372,7 +407,7 @@ return view.extend({
 		var customField = E('div', {
 			'class': 'z2-field' + (this.selectedMode === 'custom' ? '' : ' z2-hidden')
 		}, [
-			E('label', { 'class': 'z2-field-label' }, _('Custom URLs (one per line)')),
+			E('label', { 'for': 'z2-test-urls', 'class': 'z2-field-label' }, _('Custom URLs (one per line)')),
 			customTextarea,
 			E('span', { 'class': 'z2-field-hint' }, _('Maximum 30 URLs.'))
 		]);
@@ -393,7 +428,7 @@ return view.extend({
 				startBtn.disabled = true;
 				api.testStart(self.selectedMode, customText, timeout).then(function(res) {
 					res = res || {};
-					if (res.ok === false) {
+					if (res.ok !== true) {
 						api.notifyError(api.extractError(res));
 						startBtn.disabled = self.isReadonly;
 						return;
@@ -419,7 +454,7 @@ return view.extend({
 				stopBtn.disabled = true;
 				api.testStop().then(function(res) {
 					res = res || {};
-					if (res.ok === false)
+					if (res.ok !== true)
 						api.notifyError(api.extractError(res));
 					else
 						api.notifyWarning(_('Stopping test and restoring original strategy...'));
@@ -435,13 +470,15 @@ return view.extend({
 			E('div', { 'class': 'z2-card-head', 'style': 'margin-bottom:0' }, [
 				E('div', {}, [
 					E('h3', { 'class': 'z2-card-title' }, _('Strategy Tester')),
-					E('p', { 'class': 'z2-card-sub' }, _('Your original strategy is restored automatically when the test finishes or is cancelled.'))
+					E('p', { 'class': 'z2-card-sub' }, _('Scores count completed HTTP requests with a 2xx or 3xx response. A response alone does not confirm access to content.'))
 				])
 			]),
 			E('div', { 'class': 'z2-mode-grid' }, modeBtns),
+			modeHint,
+			warning,
 			customField,
 			E('div', { 'class': 'z2-btn-row' }, [
-				E('label', { 'class': 'z2-field-label', 'style': 'margin-right:.2rem' }, _('Timeout')),
+				E('label', { 'for': 'z2-test-timeout', 'class': 'z2-field-label', 'style': 'margin-right:.2rem' }, _('Timeout')),
 				timeoutSelect,
 				startBtn,
 				stopBtn
@@ -450,7 +487,7 @@ return view.extend({
 
 		var stateBadge = E('span', { 'class': 'z2-badge muted' }, _('Idle'));
 		var progressFill = E('div', { 'class': 'z2-progress-fill', 'style': 'width:0%' });
-		var progressLabel = E('div', { 'class': 'z2-muted', 'style': 'font-size:.82rem' });
+		var progressLabel = E('div', { 'role': 'status', 'class': 'z2-muted', 'style': 'font-size:.82rem' });
 		var winnerBar = E('div', { 'class': 'z2-winner-bar z2-hidden' });
 
 		var progressCard = E('div', { 'class': 'z2-card z2-stack z2-hidden' }, [

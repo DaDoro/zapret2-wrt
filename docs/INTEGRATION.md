@@ -1,13 +1,13 @@
 ---
 title: "API, ubus, хуки hooks.d и Watchdog в zapret2-wrt"
-description: "Открытый Pull/Push API zapret2-wrt: JSON-статус schema 1, все 34 метода ubus, 10 событий и 7 переменных hooks.d/, примеры для Telegram, Home Assistant, logger и cron Watchdog."
+description: "Открытый Pull/Push API zapret2-wrt: JSON-статус schema 1, все 37 методов ubus, 10 событий и 7 переменных hooks.d/, примеры для Telegram, Home Assistant, logger и cron Watchdog."
 ---
 
 # Интеграция, API, хуки и Watchdog / Integration, API, Hooks & Watchdog
 
 [Русский](#ru) · [English](#english) · [Главная](index.md) · [README EN](https://github.com/DaDoro/zapret2-wrt/blob/main/README.en.md)
 
-`zapret2-wrt` предоставляет открытые Pull- и Push-интерфейсы с нулевым расходом RAM в простое (нет отдельного демона мониторинга).
+`zapret2-wrt` предоставляет открытые Pull- и Push-интерфейсы без отдельного демона мониторинга. Обработка запросов и выполнение хуков используют оперативную память.
 
 ---
 
@@ -79,12 +79,12 @@ cat /var/run/zapret2/status.json
 }
 ```
 
-Возможные значения `health`: `"ok"`, `"degraded"`, `"down"`, `"stopped"`.  
-Возможные значения `issues`: `"fw4_offload_conflict"`, `"debug_log_enabled"`, `"queue_dropped"`.
+Возможные значения `health`: `"ok"`, `"degraded"`, `"down"`, `"unknown"`, `"stopped"`.
+Примеры значений `issues` включают `nfqueue_missing`, `nfqueue_unavailable`, `"fw4_offload_conflict"`, `"debug_log_enabled"`, `"queue_dropped"`.
 
-### 2. Все 34 метода `ubus` (`zapret2`)
+### 2. Все 37 методов `ubus` (`zapret2`)
 
-#### Методы чтения (16)
+#### Методы чтения (15)
 
 | Метод | Параметры | Назначение |
 | --- | --- | --- |
@@ -100,21 +100,23 @@ cat /var/run/zapret2/status.json
 | `nft_dump` | — | Вывод `nft list table inet zapret2_wrt` |
 | `logs` | `lines` (1–500) | Последние строки `logread` (`zapret2-wrt`/`nfqws2`) |
 | `custom_profile_get` | `from_preset` | Получить `custom.profile` (или шаблон из пресета) |
-| `backup_export` | — | Экспорт конфигурации/пользовательских файлов (`.tar.gz` base64) |
 | `test_status` | — | Статус и прогресс задачи тестера стратегий |
 | `test_report` | — | Последний текстовый отчёт тестера стратегий |
 | `update_check` | `url` (опц.) | Проверка обновлений пакета и пресетов |
 
-#### Методы записи (18)
+#### Методы записи (20)
 
 | Метод | Параметры | Назначение |
 | --- | --- | --- |
 | `service_action` | `action` (`start`/`stop`/`restart`/`reload`) | Управление службой |
 | `validate` | — | Проверка текущего конфига (`--dry-run` + `--interpreter`) |
-| `apply` | `reason` | Атомарное применение со снимком `last-good/` и авто-откатом |
-| `rollback` | — | Откат к последнему рабочему снимку |
+| `apply` | `reason` | Проверить и применить конфигурацию. При сбое запуска проверить результат отката |
+| `rollback` | — | Возврат к предыдущему подтверждённому снимку, при его отсутствии к последнему |
 | `set_toggle` | `key`, `value` | Запись настройки UCI (deferred apply) |
-| `list_update` | `name`, `action` (`add`/`remove`/`replace`), `entries` | Обновление пользовательских списков |
+| `list_update` | `name`, `action` (`add`/`remove`/`replace`), `entries` | Для `replace` обязательна `revision` из пользовательского `list_show`, с `apply=1` выполняется применение |
+| `upload` | `upload`, `offset`, `data_b64` | Загрузка части файла во временное хранилище |
+| `strategy_apply` | Изменённые параметры стратегии, `content` для Expert | Проверка и применение стратегии под общей блокировкой |
+| `network_apply` | Параметры секции `network`, кроме исключений | Проверка и применение сетевых настроек |
 | `device_action` | `action` (`exclude`/`include`), `target` (IP/CIDR/MAC) | Живое обновление исключений LAN в `nftables` |
 | `import_bat` | `content`, `mode`, `id`, `name` | Конвертация и сохранение Flowseal `.bat` |
 | `hook_test` | `reason` | Отправка тестового события `test` |
@@ -123,10 +125,19 @@ cat /var/run/zapret2/status.json
 | `custom_profile_set` | `content`, `validate_only` (0/1) | Проверка/сохранение `custom.profile` |
 | `fake_upload` | `name`, `data_b64` | Загрузка пользовательского `.bin`-фейка (≤ 16 KiB) |
 | `debug_temp` | `enabled` (0/1), `minutes` | Временное включение debug-лога (по умолчанию 5 мин) |
-| `backup_restore` | `data_b64` | Восстановление резервной копии `.tar.gz` |
 | `test_start` | `mode`, `targets`, `timeout` | Запуск тестера стратегий |
 | `test_stop` | — | Остановка тестера (с возвратом исходной стратегии) |
 | `update_presets` | `url` (опц.) | Загрузка и атомарная установка пресетов (SHA-256) |
+
+#### Администрирование резервных копий (2)
+
+Только администраторам назначайте право записи `luci-app-zapret2-wrt-backup`. Метод `backup_export` возвращает конфиденциальный архив в поле `data_b64`. Метод `backup_restore` принимает этот архив и заменяет `/etc/config/zapret2` и `/etc/zapret2-wrt`, включая хуки и удаление файлов вне архива. Каталоги снимков `last-good` и `previous` исключены. Ограничения составляют 256 КиБ для gzip и 8 МиБ для tar.
+
+#### Передача длинных запросов
+
+Максимальный размер сериализованного запроса составляет 32 КиБ. Для больших входных данных `list_update`, `strategy_apply`, `custom_profile_set`, `import_bat` и `backup_restore` используйте `upload`. Закодируйте файл целиком в Base64 без пробелов и переносов. Отправляйте фрагменты по 16 384 символа в `data_b64`. В первом запросе задайте `upload=""`, `offset=0`. Для следующих запросов используйте `upload` и `offset` из ответа. Проверьте `ok` и смещение после каждой части.
+
+В завершающем вызове целевого метода вместо содержимого укажите полученный `upload`, число байтов исходного файла в `size` и десятичную строку Adler-32 от всей строки Base64 в `checksum`. Загрузка без завершения не изменяет целевой файл. Временная копия теряет силу после пяти минут бездействия.
 
 ### 3. Push API (`hooks.d/` и `ubus send zapret2.event`)
 
@@ -156,13 +167,15 @@ cat /var/run/zapret2/status.json
 
 Скрипты нужно положить в `/etc/zapret2-wrt/hooks.d/` и сделать исполняемыми (`chmod +x`).
 
+Храните секреты отдельно от экспортируемых файлов. В примерах используются файлы с одной строкой в `/etc/zapret2-secrets/`. Создайте этот каталог с правами `0700` и файлы с правами `0600`, владельцем должен быть root. Сохраните их отдельно от архива.
+
 #### Telegram-уведомления / `devwatch`
 
 ```sh
 #!/bin/sh
 # /etc/zapret2-wrt/hooks.d/10-telegram.sh
-BOT_TOKEN="YOUR_BOT_TOKEN"
-CHAT_ID="YOUR_CHAT_ID"
+BOT_TOKEN="$(cat /etc/zapret2-secrets/bot-token)" || exit 1
+CHAT_ID="$(cat /etc/zapret2-secrets/chat-id)" || exit 1
 
 MSG="[zapret2-wrt] event=${Z2_EVENT} health=${Z2_HEALTH} strategy=${Z2_STRATEGY}"
 [ -n "$Z2_PREV_STRATEGY" ] && MSG="${MSG} (prev=${Z2_PREV_STRATEGY})"
@@ -187,7 +200,7 @@ fi
 ```sh
 #!/bin/sh
 # /etc/zapret2-wrt/hooks.d/20-homeassistant.sh
-WEBHOOK_URL="http://homeassistant.local:8123/api/webhook/zapret2_event"
+WEBHOOK_URL="$(cat /etc/zapret2-secrets/webhook-url)" || exit 1
 PAYLOAD="$(cat)"
 
 if command -v curl >/dev/null 2>&1; then
@@ -236,7 +249,7 @@ zapret2-ctl watchdog disable
 
 ## English
 
-`zapret2-wrt` exposes open Pull and Push integration interfaces with zero idle RAM overhead (no extra monitoring daemon).
+`zapret2-wrt` exposes open Pull and Push integration interfaces without a dedicated monitoring daemon. Requests and hooks use memory while running.
 
 ### 1. Pull API (`schema: 1`)
 
@@ -303,12 +316,12 @@ Example JSON payload (`schema: 1`, emitted by `lib/status.sh`):
 }
 ```
 
-Possible `health` values: `"ok"`, `"degraded"`, `"down"`, `"stopped"`.  
-Possible `issues` entries: `"fw4_offload_conflict"`, `"debug_log_enabled"`, `"queue_dropped"`.
+Possible `health` values: `"ok"`, `"degraded"`, `"down"`, `"unknown"`, `"stopped"`.
+Examples of `issues` include `nfqueue_missing`, `nfqueue_unavailable`, `"fw4_offload_conflict"`, `"debug_log_enabled"`, `"queue_dropped"`.
 
-### 2. All 34 `ubus` Methods (`zapret2`)
+### 2. All 37 `ubus` Methods (`zapret2`)
 
-#### Read Methods (16)
+#### Read Methods (15)
 
 | Method | Parameters | Description |
 | --- | --- | --- |
@@ -324,21 +337,23 @@ Possible `issues` entries: `"fw4_offload_conflict"`, `"debug_log_enabled"`, `"qu
 | `nft_dump` | — | Output of `nft list table inet zapret2_wrt` |
 | `logs` | `lines` (1–500) | Recent `logread` entries (`zapret2-wrt`/`nfqws2`) |
 | `custom_profile_get` | `from_preset` | Read `custom.profile` (or load a preset as template) |
-| `backup_export` | — | Export config & user files (base64 `.tar.gz`) |
 | `test_status` | — | Strategy Tester job progress and results |
 | `test_report` | — | Latest Strategy Tester plain-text report |
 | `update_check` | `url` (opt.) | Check package and presets updates |
 
-#### Write Methods (18)
+#### Write Methods (20)
 
 | Method | Parameters | Description |
 | --- | --- | --- |
 | `service_action` | `action` (`start`/`stop`/`restart`/`reload`) | Control service lifecycle |
 | `validate` | — | Validate current config (`--dry-run` + `--interpreter`) |
-| `apply` | `reason` | Atomic apply with `last-good/` snapshot and auto-rollback |
-| `rollback` | — | Roll back to `last-good/` snapshot |
+| `apply` | `reason` | Validate and apply. Check `rolled_back` if the new service fails to start |
+| `rollback` | — | Restore the previous verified snapshot, or the latest one if there is only one |
 | `set_toggle` | `key`, `value` | Commit a UCI option (deferred apply) |
-| `list_update` | `name`, `action` (`add`/`remove`/`replace`), `entries` | Update user lists |
+| `list_update` | `name`, `action` (`add`/`remove`/`replace`), `entries` | Replacing a list requires the `revision` from `list_show` with user scope. Set `apply=1` to apply the change |
+| `upload` | `upload`, `offset`, `data_b64` | Append one chunk to a temporary file |
+| `strategy_apply` | Changed strategy parameters, Expert `content` | Validate and apply strategy settings together |
+| `network_apply` | Network section settings | Validate and apply network settings |
 | `device_action` | `action` (`exclude`/`include`), `target` (IP/CIDR/MAC) | Live LAN exclusion update in `nftables` |
 | `import_bat` | `content`, `mode`, `id`, `name` | Convert and save a Flowseal `.bat` strategy |
 | `hook_test` | `reason` | Emit synthetic `test` event |
@@ -347,10 +362,17 @@ Possible `issues` entries: `"fw4_offload_conflict"`, `"debug_log_enabled"`, `"qu
 | `custom_profile_set` | `content`, `validate_only` (0/1) | Validate/save `custom.profile` |
 | `fake_upload` | `name`, `data_b64` | Upload a custom `.bin` fake (≤ 16 KiB) |
 | `debug_temp` | `enabled` (0/1), `minutes` | Enable temporary debug logging (default 5 min) |
-| `backup_restore` | `data_b64` | Restore a `.tar.gz` backup |
 | `test_start` | `mode`, `targets`, `timeout` | Start a Strategy Tester run |
 | `test_stop` | — | Stop Strategy Tester (restoring previous strategy) |
 | `update_presets` | `url` (opt.) | Download and atomically install presets (SHA-256) |
+
+#### Backup administration (2)
+
+Grant write access to `luci-app-zapret2-wrt-backup` only to trusted administrators. `backup_export` returns the confidential archive as `data_b64`. `backup_restore` replaces `/etc/config/zapret2` and the contents of `/etc/zapret2-wrt`, including executable hooks. It removes files absent from the archive and preserves the internal `last-good` and `previous` snapshots. Limits are 256 KiB compressed and 8 MiB uncompressed.
+
+#### Large requests
+
+Each JSON request must fit in 32 KiB. For larger inputs to `list_update`, `strategy_apply`, `custom_profile_set`, `import_bat` or `backup_restore`, encode the complete file as Base64 without line breaks. Send up to 16,384 characters per `upload` request in `data_b64`. Start with `upload=""`, `offset=0`. Verify `ok` and the acknowledged offset, then use the returned `upload` and `offset` for the next chunk. In the final method call send `upload`, the original byte count as `size`, and the decimal Adler-32 of the entire Base64 string as `checksum`. Unfinished uploads expire after five minutes of inactivity and leave the destination unchanged.
 
 ### 3. Push API (`hooks.d/` & `ubus send zapret2.event`)
 
@@ -378,15 +400,15 @@ On every lifecycle event, `zapret2-wrt`:
 
 ### 4. Copy-Paste Hook Examples
 
-Place scripts inside `/etc/zapret2-wrt/hooks.d/` and run `chmod +x`.
+Place scripts inside `/etc/zapret2-wrt/hooks.d/` and run `chmod +x`. Keep credentials outside the backup. Create `/etc/zapret2-secrets/` as root with mode `0700` and store each value in its own root-owned file with mode `0600`. Back these files up separately.
 
 #### Telegram Bot / `devwatch`
 
 ```sh
 #!/bin/sh
 # /etc/zapret2-wrt/hooks.d/10-telegram.sh
-BOT_TOKEN="YOUR_BOT_TOKEN"
-CHAT_ID="YOUR_CHAT_ID"
+BOT_TOKEN="$(cat /etc/zapret2-secrets/bot-token)" || exit 1
+CHAT_ID="$(cat /etc/zapret2-secrets/chat-id)" || exit 1
 
 MSG="[zapret2-wrt] event=${Z2_EVENT} health=${Z2_HEALTH} strategy=${Z2_STRATEGY}"
 [ -n "$Z2_PREV_STRATEGY" ] && MSG="${MSG} (prev=${Z2_PREV_STRATEGY})"
@@ -410,7 +432,7 @@ fi
 ```sh
 #!/bin/sh
 # /etc/zapret2-wrt/hooks.d/20-homeassistant.sh
-WEBHOOK_URL="http://homeassistant.local:8123/api/webhook/zapret2_event"
+WEBHOOK_URL="$(cat /etc/zapret2-secrets/webhook-url)" || exit 1
 PAYLOAD="$(cat)"
 
 if command -v curl >/dev/null 2>&1; then

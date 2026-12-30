@@ -105,213 +105,7 @@ _z2_cfg_src() {
 	fi
 }
 
-_z2_nft_ok() {
-	if command -v z2_nft_table_exists >/dev/null 2>&1; then
-		z2_nft_table_exists >/dev/null 2>&1
-		return $?
-	fi
-	if command -v nft >/dev/null 2>&1; then
-		nft list table inet "$Z2_NFT_TABLE" >/dev/null 2>&1
-		return $?
-	fi
-	return 0
-}
-
-_z2_snapshot_last_good() {
-	lg_dir="$Z2_ETC_DIR/last-good"
-	mkdir -p "$lg_dir" || return 1
-	[ -f "$Z2_RUN_DIR/args.conf" ] && cp -f "$Z2_RUN_DIR/args.conf" "$lg_dir/args.conf"
-	[ -f "$Z2_RUN_DIR/ports.env" ] && cp -f "$Z2_RUN_DIR/ports.env" "$lg_dir/ports.env"
-	cfg="$(_z2_cfg_src)"
-	[ -f "$cfg" ] && cp -f "$cfg" "$lg_dir/zapret2"
-	return 0
-}
-
-_z2_restore_last_good() {
-	lg_dir="$Z2_ETC_DIR/last-good"
-	restored=0
-	if [ -f "$lg_dir/args.conf" ]; then
-		mkdir -p "$Z2_RUN_DIR"
-		cp -f "$lg_dir/args.conf" "$Z2_RUN_DIR/args.conf"
-		restored=1
-	fi
-	if [ -f "$lg_dir/ports.env" ]; then
-		mkdir -p "$Z2_RUN_DIR"
-		cp -f "$lg_dir/ports.env" "$Z2_RUN_DIR/ports.env"
-	fi
-	if [ -f "$lg_dir/zapret2" ]; then
-		cfg="$(_z2_cfg_src)"
-		cfg_dir="${cfg%/*}"
-		[ "$cfg_dir" != "$cfg" ] && mkdir -p "$cfg_dir"
-		cp -f "$lg_dir/zapret2" "$cfg" 2>/dev/null || true
-	fi
-	[ "$restored" -eq 1 ]
-}
-
-_z2_do_rollback() {
-	rb_reason="${1:-manual}"
-	rb_prev="${2:-}"
-	if _z2_restore_last_good; then
-		z2_log warn "rolling back to last-good config ($rb_reason)"
-		Z2_SUPPRESS_INIT_EVENT=1 "$Z2_INIT_SCRIPT" restart >/dev/null 2>&1 || true
-		_z2_emit_or_record rollback "$rb_reason" "$rb_prev"
-		printf 'zapret2-ctl: rolled back to last-good (%s)\n' "$rb_reason" >&2
-		return 0
-	fi
-	z2_log err "rollback requested but no last-good snapshot exists ($rb_reason)"
-	_z2_emit_or_record rollback "${rb_reason} (no last-good)" "$rb_prev"
-	printf 'zapret2-ctl: no last-good snapshot to restore (%s)\n' "$rb_reason" >&2
-	return 1
-}
-
-_z2_runtime_check() {
-	pid="$(z2_nfqws2_pid 2>/dev/null || true)"
-	if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then
-		printf 'nfqws2 process is not running\n'
-		return 1
-	fi
-	if [ -r "$Z2_NFQUEUE_PROC" ]; then
-		if ! Z2_Q="$Z2_QNUM" awk '$1 == ENVIRON["Z2_Q"] { found = 1; exit } END { exit (found ? 0 : 1) }' "$Z2_NFQUEUE_PROC"; then
-			printf 'nfnetlink_queue %s not registered\n' "$Z2_QNUM"
-			return 1
-		fi
-	fi
-	if ! _z2_nft_ok; then
-		printf 'nftables table inet %s is missing\n' "$Z2_NFT_TABLE"
-		return 1
-	fi
-	return 0
-}
-
-cmd_render() {
-	z2_prepare_lists || return 1
-	z2_render "$Z2_RUN_DIR/args.conf" "$Z2_RUN_DIR/ports.env"
-}
-
-cmd_validate() {
-	if [ "$#" -ge 1 ]; then
-		z2_validate "$1" "${2:-}"
-		return $?
-	fi
-	mkdir -p "$Z2_RUN_DIR" || return 1
-	tmp_args="$Z2_RUN_DIR/args.conf.check.$$"
-	tmp_ports="$Z2_RUN_DIR/ports.env.check.$$"
-	trap 'rm -f "$tmp_args" "$tmp_ports"' EXIT INT TERM
-	z2_prepare_lists || { rm -f "$tmp_args" "$tmp_ports"; return 1; }
-	z2_render "$tmp_args" "$tmp_ports" || { rm -f "$tmp_args" "$tmp_ports"; return 1; }
-	z2_validate "$tmp_args" "$tmp_ports"
-	rc=$?
-	rm -f "$tmp_args" "$tmp_ports"
-	trap - EXIT INT TERM
-	return $rc
-}
-
-cmd_apply() {
-	reason="manual"
-	while [ "$#" -gt 0 ]; do
-		case "$1" in
-			--reason)
-				shift
-				reason="${1:-manual}"
-				;;
-			--reason=*)
-				reason="${1#--reason=}"
-				;;
-			*)
-				printf 'zapret2-ctl apply: unknown option: %s\n' "$1" >&2
-				return 1
-				;;
-		esac
-		shift
-	done
-
-	if [ "${Z2_TESTER_INTERNAL:-0}" != "1" ] && command -v z2_test_is_running >/dev/null 2>&1 && z2_test_is_running; then
-		printf 'zapret2-ctl apply: strategy test is running; stop it first\n' >&2
-		return 1
-	fi
-
-	if ! z2_lock_acquire; then
-		printf 'zapret2-ctl apply: could not acquire lock\n' >&2
-		return 1
-	fi
-
-	new_args="$Z2_RUN_DIR/args.conf.new"
-	new_ports="$Z2_RUN_DIR/ports.env.new"
-	trap 'rm -f "$new_args" "$new_ports"; z2_lock_release' EXIT INT TERM
-
-	if ! z2_prepare_lists; then
-		z2_log err "apply failed preparing lists"
-		return 1
-	fi
-
-	if ! z2_render "$new_args" "$new_ports"; then
-		z2_log err "apply failed rendering config"
-		return 1
-	fi
-
-	if ! z2_validate "$new_args" "$new_ports"; then
-		rm -f "$new_args" "$new_ports"
-		z2_log err "apply aborted: validation failed (running service untouched)"
-		return 1
-	fi
-
-	# Snapshot currently active config if no last-good exists or current service is healthy
-	if [ -f "$Z2_RUN_DIR/args.conf" ]; then
-		if [ ! -f "$Z2_ETC_DIR/last-good/args.conf" ]; then
-			_z2_snapshot_last_good || true
-		elif z2_nfqws2_pid >/dev/null 2>&1 && _z2_nft_ok; then
-			_z2_snapshot_last_good || true
-		fi
-	fi
-
-	prev_strategy=""
-	if [ -r "$Z2_RUN_DIR/ports.env" ]; then
-		prev_strategy="$(
-			PRESET_ID=""
-			# shellcheck disable=SC1090
-			. "$Z2_RUN_DIR/ports.env" >/dev/null 2>&1 || true
-			printf '%s' "$PRESET_ID"
-		)"
-	fi
-	if [ -z "$prev_strategy" ]; then
-		prev_strategy="$(z2_uci_get main preset "")"
-	fi
-
-	mv -f "$new_args" "$Z2_RUN_DIR/args.conf" || return 1
-	mv -f "$new_ports" "$Z2_RUN_DIR/ports.env" || return 1
-
-	restart_ok=1
-	if ! Z2_SUPPRESS_INIT_EVENT=1 "$Z2_INIT_SCRIPT" restart; then
-		restart_ok=0
-	fi
-
-	if [ "$restart_ok" -eq 0 ]; then
-		_z2_do_rollback "init restart failed" "$prev_strategy" || true
-		return 2
-	fi
-
-	if [ "${Z2_SKIP_RUNTIME_CHECKS:-0}" != "1" ]; then
-		sleep 2
-		fail_reason="$(_z2_runtime_check)"
-		if [ "$?" -ne 0 ]; then
-			_z2_do_rollback "$fail_reason" "$prev_strategy" || true
-			return 2
-		fi
-	fi
-
-	_z2_snapshot_last_good || true
-	_z2_emit_or_record strategy_changed "$reason" "$prev_strategy"
-	return 0
-}
-
-cmd_rollback() {
-	if ! z2_lock_acquire; then
-		printf 'zapret2-ctl rollback: could not acquire lock\n' >&2
-		return 1
-	fi
-	trap 'z2_lock_release' EXIT INT TERM
-	_z2_do_rollback "manual"
-}
+. "$Z2_SHARE_DIR/lib/transaction.sh"
 
 cmd_init_action() {
 	action="$1"
@@ -319,9 +113,9 @@ cmd_init_action() {
 	rc=$?
 	if [ "$rc" -eq 0 ]; then
 		case "$action" in
-			start) _z2_emit_or_record started "manual" ;;
-			stop) _z2_emit_or_record stopped "manual" ;;
-			restart|reload) _z2_emit_or_record reloaded "manual" ;;
+			start) rm -f "$Z2_RUN_DIR/manual-stop"; _z2_emit_or_record started "manual" ;;
+			stop) : > "$Z2_RUN_DIR/manual-stop"; _z2_emit_or_record stopped "manual" ;;
+			restart|reload) rm -f "$Z2_RUN_DIR/manual-stop"; _z2_emit_or_record reloaded "manual" ;;
 		esac
 	fi
 	return $rc
@@ -333,7 +127,11 @@ cmd_nft_action() {
 		printf 'zapret2-ctl: nft module function %s not available\n' "$fn" >&2
 		return 1
 	fi
-	"$fn"
+	if [ "$fn" = z2_nft_reload ] && [ -s "$Z2_RUN_DIR/active.uci" ]; then
+		Z2_UCI_FILE="$Z2_RUN_DIR/active.uci" "$fn"
+	else
+		"$fn"
+	fi
 }
 
 _z2_require_fn() {
@@ -791,6 +589,7 @@ cmd_update() {
 			_z2_require_fn z2_update_presets || return 1
 			z2_update_presets "$@"
 			;;
+		due) z2_update_due ;;
 		sync-cron)
 			_z2_require_fn z2_update_cron_sync || return 1
 			z2_update_cron_sync "$@"
@@ -818,7 +617,7 @@ Commands:
   render                    Prepare runtime lists and render args.conf + ports.env
   validate [args] [ports]   Validate rendered config via nfqws2 --dry-run and --interpreter
   apply [--reason <text>]   Validate, snapshot, atomically apply, verify, or auto-rollback
-  rollback                  Restore last-good snapshot and restart service
+  rollback                  Restore previous confirmed snapshot and verify service
   start | stop | restart | reload
                             Control zapret2-wrt service via init script
   nft-start | nft-stop | nft-reload
@@ -859,7 +658,37 @@ EOF
 cmd="${1:-help}"
 [ "$#" -gt 0 ] && shift
 
+# Serialize writers, including watchdog, tester startup, CLI and nested rpcd
+# calls. Status, cancellation and non-mutating queries remain available.
+case "$cmd:${1:-}" in
+	status:*|validate:*|presets:*|version:*|help:*|-h:*|--help:*|check-domain:*|\
+	hooks:*|hook-test:*|list:show|list:stats|devices:list|fakes:list|watchdog:status|\
+	test:stop|test:status|test:report|update:check) ;;
+	*)
+		if ! z2_lock_acquire 2>/dev/null; then
+			case "$cmd:${1:-}" in
+				watchdog:run|watchdog:) exit 0 ;;
+				test:start) echo '{"ok":false,"error":"strategy test is running or operation locked"}' ;;
+				*)
+					if z2_test_is_running; then
+						echo "zapret2-ctl: strategy test is running" >&2
+					else
+						echo "zapret2-ctl: operation locked or recovery failed" >&2
+					fi
+					;;
+			esac
+			exit 1
+		fi
+		trap 'z2_lock_release' EXIT
+		trap 'exit 1' HUP INT TERM
+		;;
+esac
+
 case "$cmd" in
+	restore-dir)
+		[ "$#" -eq 1 ] && [ -n "$1" ] || exit 1
+		_z2_transaction backup_restore "$1/etc/zapret2-wrt" "$1/etc/config/zapret2"
+		;;
 	render) cmd_render "$@" ;;
 	validate) cmd_validate "$@" ;;
 	apply) cmd_apply "$@" ;;

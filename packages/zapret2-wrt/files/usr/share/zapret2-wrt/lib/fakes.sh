@@ -149,6 +149,7 @@ z2_presets_list() {
 
 	{
 		for _zf_pair in \
+			"user:$Z2_ETC_DIR/imports" \
 			"user:$Z2_ETC_DIR/presets" \
 			"user:$Z2_ETC_DIR/presets/presets" \
 			"system:$Z2_SHARE_DIR/presets"

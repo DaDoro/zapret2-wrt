@@ -283,10 +283,12 @@ z2_devices_list() {
 			ex_mac = 0
 			if (dev_ip[i] != "") {
 				if (dev_ip[i] in seen_eip) {
+					ip_rule[i] = dev_ip[i]
 					ex_ip = 1
 				} else if (is_ipv4(dev_ip[i])) {
 					for (j = 1; j <= eip_cnt; j++) {
 						if (index(eips[j], "/") > 0 && ip_in_cidr(dev_ip[i], eips[j])) {
+							ip_rule[i] = eips[j]
 							ex_ip = 1
 							break
 						}
@@ -306,11 +308,12 @@ z2_devices_list() {
 			printf "{\"devices\":["
 			for (i = 1; i <= dev_cnt; i++) {
 				if (i > 1) printf ","
-				printf "{\"ip\":\"%s\",\"mac\":\"%s\",\"hostname\":\"%s\",\"state\":\"%s\",\"excluded_by_ip\":%s,\"excluded_by_mac\":%s,\"excluded\":%s}", \
+				printf "{\"ip\":\"%s\",\"mac\":\"%s\",\"hostname\":\"%s\",\"state\":\"%s\",\"ip_rule\":\"%s\",\"mac_rule\":\"%s\",\"excluded_by_ip\":%s,\"excluded_by_mac\":%s,\"excluded\":%s}", \
 					json_esc(dev_ip[i]), \
 					json_esc(dev_mac[i]), \
 					json_esc(dev_host[i]), \
 					json_esc(dev_state[i]), \
+					json_esc(ip_rule[i]), (dev_ex_mac[i] ? json_esc(dev_mac[i]) : ""), \
 					(dev_ex_ip[i] ? "true" : "false"), \
 					(dev_ex_mac[i] ? "true" : "false"), \
 					(dev_ex[i] ? "true" : "false")
@@ -346,44 +349,78 @@ z2_devices_list() {
 	return "$_zd_rc"
 }
 
+_z2_devices_verify() (
+	_rules="$(nft list table inet "$Z2_NFT_TABLE")" || exit 1
+	for _kind in ips macs; do
+		case "$_kind" in
+			ips) _match='ip saddr @excluded_ipv4' ;;
+			macs) _match='ether saddr @excluded_mac' ;;
+		esac
+		_entries="$(z2_uci_get_list devices "excluded_$_kind")"
+		if [ -n "$_entries" ]; then
+			printf '%s\n' "$_rules" | grep -qF "$_match" || exit 1
+		else
+			if printf '%s\n' "$_rules" | grep -qF "$_match"; then exit 1; fi
+		fi
+	done
+	exit 0
+)
+
+_z2_devices_change() (
+	_action="$1"
+	_target="$2"
+	if _z2_is_ipv4_or_cidr "$_target"; then
+		_key=excluded_ips
+	elif _target="$(_z2_normalize_mac "$2")"; then
+		_key=excluded_macs
+	else
+		printf 'devices: invalid IPv4/CIDR or MAC address: %s\n' "$2" >&2
+		exit 1
+	fi
+	_cfg="${Z2_UCI_FILE:-$Z2_CONFIG_FILE}"
+	_tmp="$(mktemp -d "$Z2_RUN_DIR/devices.XXXXXX")" || exit 1
+	trap 'rm -rf "$_tmp"' EXIT
+	cp -p "$_cfg" "$_tmp/config" || exit 1
+	_pid="$(z2_nfqws2_pid 2>/dev/null || true)"
+	_active="$Z2_RUN_DIR/active.uci"
+	# Update only the exclusions. Do not inadvertently enable pending
+	# network settings when rebuilding the table for an existing process.
+	if [ -n "$_pid" ] && [ -f "$_active" ]; then
+		cp -p "$_active" "$_tmp/active" || exit 1
+		Z2_UCI_FILE="$_tmp/active" "$_action" devices "$_key" "$_target" || exit 1
+	fi
+	if ! "$_action" devices "$_key" "$_target" || ! z2_uci_commit; then
+		if [ -z "$Z2_UCI_FILE" ]; then uci -q revert "$Z2_UCI_CONFIG.devices.$_key"; fi
+		exit 1
+	fi
+	if [ -z "$_pid" ]; then
+		echo deferred
+		exit 0
+	fi
+	_candidate="$_cfg"
+	[ ! -f "$_tmp/active" ] || _candidate="$_tmp/active"
+	if Z2_UCI_FILE="$_candidate" z2_nft_reload &&
+	   Z2_UCI_FILE="$_candidate" _z2_devices_verify &&
+	   [ "$(z2_nfqws2_pid)" = "$_pid" ] &&
+	   { [ ! -f "$_tmp/active" ] || mv "$_tmp/active" "$_active"; }; then
+		echo applied
+		exit 0
+	fi
+	printf 'devices: could not verify updated exclusions\n' >&2
+	cp -p "$_tmp/config" "$_cfg.revert.$$" && mv -f "$_cfg.revert.$$" "$_cfg" || {
+		printf 'devices: UCI restore failed\n' >&2
+		exit 1
+	}
+	[ -f "$_active" ] || _active="$_cfg"
+	Z2_UCI_FILE="$_active" z2_nft_reload && Z2_UCI_FILE="$_active" _z2_devices_verify ||
+		printf 'devices: previous rules not confirmed\n' >&2
+	exit 1
+)
+
 z2_devices_exclude() {
-	_zd_target="${1:-}"
-	if [ -z "$_zd_target" ]; then
-		printf 'devices: usage: z2_devices_exclude <ip_or_mac>\n' >&2
-		return 1
-	fi
-
-	if _z2_is_ipv4_or_cidr "$_zd_target"; then
-		z2_uci_add_list devices excluded_ips "$_zd_target" && z2_uci_commit
-		return $?
-	fi
-
-	if _zd_norm_mac="$(_z2_normalize_mac "$_zd_target")"; then
-		z2_uci_add_list devices excluded_macs "$_zd_norm_mac" && z2_uci_commit
-		return $?
-	fi
-
-	printf 'devices: invalid IPv4/CIDR or MAC address: %s\n' "$_zd_target" >&2
-	return 1
+	_z2_devices_change z2_uci_add_list "${1:-}"
 }
 
 z2_devices_include() {
-	_zd_target="${1:-}"
-	if [ -z "$_zd_target" ]; then
-		printf 'devices: usage: z2_devices_include <ip_or_mac>\n' >&2
-		return 1
-	fi
-
-	if _z2_is_ipv4_or_cidr "$_zd_target"; then
-		z2_uci_del_list devices excluded_ips "$_zd_target" && z2_uci_commit
-		return $?
-	fi
-
-	if _zd_norm_mac="$(_z2_normalize_mac "$_zd_target")"; then
-		z2_uci_del_list devices excluded_macs "$_zd_norm_mac" && z2_uci_commit
-		return $?
-	fi
-
-	printf 'devices: invalid IPv4/CIDR or MAC address: %s\n' "$_zd_target" >&2
-	return 1
+	_z2_devices_change z2_uci_del_list "${1:-}"
 }

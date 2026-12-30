@@ -16,7 +16,6 @@
 					"nft_dump",
 					"logs",
 					"custom_profile_get",
-					"backup_export",
 					"test_status",
 					"test_report",
 					"update_check"
@@ -50,16 +49,25 @@
 					"custom_profile_set",
 					"fake_upload",
 					"debug_temp",
-					"backup_restore",
 					"test_start",
 					"test_stop",
-					"update_presets"
+					"update_presets",
+					"upload",
+					"network_apply",
+					"strategy_apply"
 				]
-			},
-			"uci": [
-				"zapret2",
-				"firewall"
-			]
+			}
+		}
+	},
+	"luci-app-zapret2-wrt-backup": {
+		"description": "Administer confidential Zapret2 backups including executable hooks",
+		"write": {
+			"ubus": {
+				"zapret2": [
+					"backup_export",
+					"backup_restore"
+				]
+			}
 		}
 	}
 }

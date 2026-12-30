@@ -175,7 +175,26 @@ _z2_hooks_status_extract() {
 	' "$_zh_sf" 2>/dev/null
 }
 
+# Minimal BusyBox builds without setsid still expose parent PIDs in procfs.
+# Collect descendants before signaling the parent, which would reparent them.
+_z2_hook_tree() {
+	awk -v root="$1" '
+		function emit(p,    i) {
+			for (i in parent) if (parent[i] == p) emit(i)
+			print p
+		}
+		/^Pid:/ { pid = $2 }
+		/^PPid:/ { parent[pid] = $2 }
+		END { emit(root) }
+	' /proc/[0-9]*/status 2>/dev/null
+}
+
 _z2_run_hooks_worker() {
+	# Scripts start independent operations, not nested controller calls.
+	unset Z2_LOCK_OWNER Z2_TESTER_INTERNAL Z2_PREPARED
+	# Hooks may invoke the CLI independently. Do not let them inherit
+	# the transaction owner's lock bypass.
+	unset Z2_LOCK_OWNER Z2_TESTER_INTERNAL Z2_PREPARED
 	_zh_w_payload="$1"
 	_zh_w_dir="$2"
 	_zh_w_timeout="$3"
@@ -201,7 +220,13 @@ _z2_run_hooks_worker() {
 		[ -n "$_zh_hook" ] || continue
 		[ -f "$_zh_hook" ] && [ -x "$_zh_hook" ] || continue
 
-		"$_zh_hook" < "$_zh_w_payload" >/dev/null 2>&1 &
+		if command -v setsid >/dev/null 2>&1; then
+			_zh_isolated=1
+			setsid "$_zh_hook" < "$_zh_w_payload" >/dev/null 2>&1 &
+		else
+			_zh_isolated=0
+			"$_zh_hook" < "$_zh_w_payload" >/dev/null 2>&1 &
+		fi
 		_zh_hpid=$!
 		(
 			_zh_spid=""
@@ -209,11 +234,18 @@ _z2_run_hooks_worker() {
 			sleep "$_zh_w_timeout" &
 			_zh_spid=$!
 			wait "$_zh_spid" 2>/dev/null || true
-			kill -TERM "$_zh_hpid" 2>/dev/null || true
-			sleep 1 &
-			_zh_spid=$!
-			wait "$_zh_spid" 2>/dev/null || true
-			kill -KILL "$_zh_hpid" 2>/dev/null || true
+			# Once timeout has fired the worker must finish escalation,
+			# even if the group leader exits on TERM before its children.
+			trap '' TERM
+			if [ "$_zh_isolated" -eq 1 ]; then
+				set -- "-$_zh_hpid"
+			else
+				set -- $(_z2_hook_tree "$_zh_hpid")
+				[ "$#" -gt 0 ] || set -- "$_zh_hpid"
+			fi
+			kill -TERM "$@" 2>/dev/null || true
+			sleep 1
+			kill -KILL "$@" 2>/dev/null || true
 		) >/dev/null 2>&1 &
 		_zh_wpid=$!
 		wait "$_zh_hpid" 2>/dev/null || true

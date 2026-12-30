@@ -5,18 +5,6 @@
 'require uci';
 'require zapret2.api as api';
 
-var TOGGLE_KEYS = [
-	'preset',
-	'game_filter',
-	'game_ports_tcp',
-	'game_ports_udp',
-	'ipset_mode',
-	'youtube_ws',
-	'autohostlist',
-	'active_fake_discord',
-	'active_fake_game'
-];
-
 var ALL_DIFF_KEYS = [
 	'mode',
 	'preset',
@@ -107,7 +95,7 @@ return view.extend({
 			L.resolveDefault(api.status(), {}),
 			L.resolveDefault(api.presets(), {}),
 			L.resolveDefault(api.fakes(), {}),
-			uci.load('zapret2').catch(function() { return null; }),
+			uci.load('zapret2'),
 			L.resolveDefault(api.customProfileGet(''), {}),
 			L.resolveDefault(api.testStatus(), {})
 		]);
@@ -139,7 +127,7 @@ return view.extend({
 		var labels = [];
 		for (var i = 0; i < ALL_DIFF_KEYS.length; i++) {
 			var k = ALL_DIFF_KEYS[i];
-			if (String(this.draft[k] == null ? '' : this.draft[k]) !== String(this.baseline[k] == null ? '' : this.baseline[k])) {
+			if (k === this.importedKey || String(this.draft[k] == null ? '' : this.draft[k]) !== String(this.baseline[k] == null ? '' : this.baseline[k])) {
 				changedKeys.push(k);
 				labels.push(diffLabelFor(k));
 			}
@@ -166,6 +154,9 @@ return view.extend({
 		if (!r)
 			return;
 
+		r.modeExpertBtn.setAttribute('aria-pressed', String(this.draft.mode === 'expert'));
+		r.modePresetBtn.setAttribute('aria-pressed', String(this.draft.mode === 'preset'));
+		r.summary.textContent = this.draft.mode === 'expert' ? _('Expert Mode') : this.draft.preset;
 		var isExpert = this.draft.mode === 'expert';
 		r.modePresetBtn.classList.toggle('is-active', !isExpert);
 		r.modeExpertBtn.classList.toggle('is-active', isExpert);
@@ -282,12 +273,16 @@ return view.extend({
 					self.draft.mode = 'preset';
 					self.draft.preset = presetId;
 					self.syncUI();
+					r.presetsCard.classList.add('z2-hidden');
+					r.changePreset.setAttribute('aria-expanded', 'false');
+					r.changePreset.focus();
 				};
 			})(p.id);
 
 			cards.push(E('div', {
 				'class': cls,
 				'role': 'button',
+				'aria-pressed': String(isSelected),
 				'tabindex': this.isReadonly ? '-1' : '0',
 				'click': selectPreset,
 				'keydown': function(fn) {
@@ -325,6 +320,7 @@ return view.extend({
 	onDiscard: function() {
 		if (this.isApplying)
 			return;
+		this.importedKey = null;
 		this.draft = Object.assign({}, this.baseline);
 		this.hideValidationResult();
 		this.syncUI();
@@ -339,53 +335,23 @@ return view.extend({
 		if (diff.keys.length === 0)
 			return;
 
-		var changed = Object.create(null);
-		for (var i = 0; i < diff.keys.length; i++)
-			changed[diff.keys[i]] = true;
+		var submitted = Object.assign({}, this.draft);
+		var changes = {};
+		diff.keys.forEach(function(k) { changes[k] = submitted[k]; });
+		if (changes.preset || submitted.mode === 'expert')
+			changes.mode = submitted.mode;
+		if (changes.custom_profile != null && !changes.custom_profile.trim()) {
+			api.notifyError(_('Custom profile is empty.'));
+			return;
+		}
 
 		this.isApplying = true;
 		this.stagedBar.setBusy(true);
-
-		var chain = Promise.resolve();
-
-		TOGGLE_KEYS.forEach(function(key) {
-			if (!changed[key])
-				return;
-			chain = chain.then(function() {
-				return api.setToggle(key, String(self.draft[key] == null ? '' : self.draft[key])).then(function(res) {
-					res = res || {};
-					if (!res.ok)
-						throw new Error(_('Failed to update %s: %s').format(diffLabelFor(key), api.extractError(res)));
-				});
-			});
-		});
-
-		if (changed.mode || this.draft.mode === 'expert') {
-			chain = chain.then(function() {
-				return api.setToggle('mode', self.draft.mode).then(function(res) {
-					res = res || {};
-					if (!res.ok)
-						throw new Error(_('Failed to update %s: %s').format(diffLabelFor('mode'), api.extractError(res)));
-				});
-			});
-		}
-
-		if (changed.custom_profile) {
-			chain = chain.then(function() {
-				return api.customProfileSet(self.draft.custom_profile, 0).then(function(res) {
-					res = res || {};
-					if (!res.ok)
-						throw new Error(_('Failed to save custom profile: %s').format(api.extractError(res)));
-				});
-			});
-		}
-
-		return chain.then(function() {
-			return api.apply('luci');
-		}).then(function(res) {
+		return api.strategyApply(changes).then(function(res) {
 			res = res || {};
 			if (res.ok) {
-				self.baseline = Object.assign({}, self.draft);
+				self.baseline = submitted;
+				self.importedKey = null;
 				self.updateStagedBar();
 				api.notifySuccess(_('Strategy settings saved and applied'));
 				return L.resolveDefault(api.presets(), null).then(function(presetsRes) {
@@ -410,10 +376,10 @@ return view.extend({
 					])
 				]);
 			} else {
-				ui.showModal(_('Validation failed'), [
+				ui.showModal(res.code === 3 ? _('Recovery could not be verified.') : _('Validation failed'), [
 					E('div', { 'class': 'z2-modal-body' }, [
 						E('div', { 'class': 'z2-inline-result is-err' },
-							_('The configuration could not be applied. Your previous running service was left untouched.')),
+							_('Changes could not be applied. Check the service status and logs.')),
 						E('div', { 'class': 'z2-code-box' }, [
 							E('pre', { 'class': 'z2-pre' }, outText)
 						])
@@ -466,6 +432,7 @@ return view.extend({
 			return;
 		}
 
+		var before = this.draft.custom_profile;
 		this.refs.copyPresetBtn.disabled = true;
 		return api.customProfileGet(presetId).then(function(res) {
 			res = res || {};
@@ -473,6 +440,8 @@ return view.extend({
 				api.notifyError(_('Failed to export preset: %s').format(api.extractError(res)));
 				return;
 			}
+			if (self.draft.custom_profile !== before || self.draft.preset !== presetId)
+				return;
 			self.draft.mode = 'expert';
 			self.draft.custom_profile = String(res.content || '');
 			self.hideValidationResult();
@@ -495,6 +464,8 @@ return view.extend({
 
 		return api.customProfileSet(content, 1).then(function(res) {
 			res = res || {};
+			if (self.refs.customTextarea.value !== content)
+				return;
 			var out = res.output || '';
 			if (res.ok) {
 				self.showValidationResult(true, _('Validation passed'), out || _('nfqws2 --dry-run succeeded with no errors.'));
@@ -564,12 +535,14 @@ return view.extend({
 
 		var busy = false;
 		var batTextarea = E('textarea', {
+			'id': 'z2-batTextarea',
 			'class': 'z2-textarea',
 			'rows': '8',
 			'style': 'min-height:150px',
 			'placeholder': _('Paste Flowseal 2.0+ .bat contents here...')
 		});
 		var fileInput = E('input', {
+			'id': 'z2-fileInput',
 			'type': 'file',
 			'accept': '.bat,.txt',
 			'change': function() {
@@ -593,11 +566,13 @@ return view.extend({
 		});
 
 		var idInput = E('input', {
+			'id': 'z2-idInput',
 			'type': 'text',
 			'class': 'cbi-input-text',
 			'placeholder': _('e.g. my_custom_alt')
 		});
 		var nameInput = E('input', {
+			'id': 'z2-nameInput',
 			'type': 'text',
 			'class': 'cbi-input-text',
 			'placeholder': _('e.g. My Custom ALT')
@@ -716,6 +691,7 @@ return view.extend({
 					self.presetsList = Array.isArray(presetsRes.presets) ? presetsRes.presets : [];
 					self.draft.mode = 'preset';
 					self.draft.preset = id;
+					self.importedKey = 'preset';
 					self.syncUI();
 					ui.hideModal();
 					api.notifySuccess(_('Preset %s saved. Click Save & Apply to activate it.').format(id));
@@ -735,6 +711,8 @@ return view.extend({
 				showModalError(_('Paste .bat content or choose a file first.'));
 				return;
 			}
+			if (self.draft.custom_profile !== self.baseline.custom_profile && !window.confirm(_('Replace the current Expert draft?')))
+				return;
 			setModalBusy(true);
 			api.importBat(content, 'save_custom', idInput.value.trim(), nameInput.value.trim()).then(function(res) {
 				res = res || {};
@@ -745,7 +723,11 @@ return view.extend({
 				return api.customProfileGet('').then(function(cpRes) {
 					cpRes = cpRes || {};
 					var loaded = typeof cpRes.content === 'string' ? cpRes.content : '';
-					self.baseline.custom_profile = loaded;
+					if (!cpRes.ok || !loaded) {
+						showModalError(api.extractError(cpRes));
+						return;
+					}
+					self.importedKey = 'custom_profile';
 					self.draft.custom_profile = loaded;
 					self.draft.mode = 'expert';
 					self.hideValidationResult();
@@ -763,21 +745,21 @@ return view.extend({
 		ui.showModal(_('Import Flowseal .bat Strategy'), [
 			E('div', { 'class': 'z2-modal-body' }, [
 				E('div', { 'class': 'z2-field' }, [
-					E('label', { 'class': 'z2-field-label' }, _('Load from file (.bat or .txt)')),
+					E('label', { 'for': 'z2-fileInput', 'class': 'z2-field-label' }, _('Load from file (.bat or .txt)')),
 					fileInput
 				]),
 				E('div', { 'class': 'z2-field' }, [
-					E('label', { 'class': 'z2-field-label' }, _('Strategy .bat contents')),
+					E('label', { 'for': 'z2-batTextarea', 'class': 'z2-field-label' }, _('Strategy .bat contents')),
 					batTextarea
 				]),
 				E('div', { 'class': 'z2-toggle-grid' }, [
 					E('div', { 'class': 'z2-field' }, [
-						E('label', { 'class': 'z2-field-label' }, _('Preset ID')),
+						E('label', { 'for': 'z2-idInput', 'class': 'z2-field-label' }, _('Preset ID')),
 						idInput,
 						E('div', { 'class': 'z2-field-hint' }, _('Letters, digits, underscores, and hyphens (required for Save as Preset)'))
 					]),
 					E('div', { 'class': 'z2-field' }, [
-						E('label', { 'class': 'z2-field-label' }, _('Preset Name')),
+						E('label', { 'for': 'z2-nameInput', 'class': 'z2-field-label' }, _('Preset Name')),
 						nameInput,
 						E('div', { 'class': 'z2-field-hint' }, _('Optional display name'))
 					])
@@ -826,14 +808,14 @@ return view.extend({
 			'class': 'z2-pill',
 			'disabled': this.isReadonly ? 'disabled' : null,
 			'click': function() { self.setDraft('mode', 'preset'); }
-		}, _('Preset Mode'));
+		}, _('Preset'));
 
 		var modeExpertBtn = E('button', {
 			'type': 'button',
 			'class': 'z2-pill',
 			'disabled': this.isReadonly ? 'disabled' : null,
 			'click': function() { self.setDraft('mode', 'expert'); }
-		}, _('Expert Mode'));
+		}, _('Expert'));
 
 		var importBatBtn = E('button', {
 			'type': 'button',
@@ -869,10 +851,12 @@ return view.extend({
 										api.updatePresets('').then(function(up) {
 											up = up || {};
 											if (!up.ok) {
-												api.notifyError(api.extractError(up));
+												api.notifyError(api.updateMessage(up));
 												return;
 											}
-											api.notifySuccess(_('Presets updated to %s').format(up.version || remV));
+											api.notifySuccess(api.updateMessage(up));
+											if (up.version)
+												bundleBadge.textContent = _('Presets: %s').format(up.version);
 											return L.resolveDefault(api.presets(), null).then(function(pr) {
 												if (pr && Array.isArray(pr.presets))
 													self.presetsList = pr.presets;
@@ -899,17 +883,18 @@ return view.extend({
 			}
 		}, _('Update Presets'));
 
+		var bundleBadge = E('span', { 'class': 'z2-badge info' }, _('Presets: %s').format(bundleVersion));
 		var headerCard = E('div', { 'class': 'z2-card' }, [
 			E('div', { 'class': 'z2-card-head', 'style': 'margin-bottom:0' }, [
 				E('div', {}, [
 					E('div', { 'style': 'display:flex;align-items:center;gap:.5rem;flex-wrap:wrap' }, [
 						E('h2', { 'class': 'z2-card-title' }, _('Strategies')),
-						E('span', { 'class': 'z2-badge info' }, _('Presets: %s').format(bundleVersion))
+						bundleBadge
 					]),
 					E('p', { 'class': 'z2-card-sub' }, _('Choose a Flowseal preset, adjust runtime toggles, or edit a custom nfqws2 profile.'))
 				]),
 				E('div', { 'class': 'z2-btn-row' }, [
-					E('div', { 'class': 'z2-filter-pills' }, [modePresetBtn, modeExpertBtn]),
+					E('div', { 'class': 'z2-filter-pills z2-strategy-modes' }, [modePresetBtn, modeExpertBtn]),
 					updatePresetsBtn,
 					importBatBtn
 				])
@@ -917,7 +902,7 @@ return view.extend({
 		]);
 
 		var searchInput = E('input', {
-			'type': 'search',
+			'type': 'search', 'aria-label': _('Search presets by name, ID, tag, or port...'),
 			'class': 'cbi-input-text',
 			'placeholder': _('Search presets by name, ID, tag, or port...'),
 			'input': function() {
@@ -955,7 +940,18 @@ return view.extend({
 			_('Expert Mode is active. Selecting a preset below switches the draft back to Preset Mode.'));
 		var presetGrid = E('div', { 'class': 'z2-preset-grid' });
 
-		var presetsCard = E('div', { 'class': 'z2-card z2-stack' }, [
+		var summary = E('strong', { 'class': 'z2-mono' });
+		var changePreset = E('button', {
+			'type': 'button', 'class': 'btn cbi-button',
+			'aria-expanded': 'false', 'aria-controls': 'z2-library',
+			'click': function() {
+				var open = !presetsCard.classList.toggle('z2-hidden');
+				changePreset.setAttribute('aria-expanded', String(open));
+				if (open)
+					searchInput.focus();
+			}
+		}, _('Change preset'));
+		var presetsCard = E('div', { 'class': 'z2-card z2-stack z2-hidden', 'id': 'z2-library' }, [
 			E('div', { 'class': 'z2-card-head', 'style': 'margin-bottom:0' }, [
 				E('div', {}, [
 					E('h3', { 'class': 'z2-card-title' }, _('Preset Library')),
@@ -971,6 +967,7 @@ return view.extend({
 		]);
 
 		var gameFilterSelect = E('select', {
+			'id': 'z2-gameFilterSelect',
 			'class': 'cbi-input-select',
 			'disabled': this.isReadonly ? 'disabled' : null,
 			'change': function() { self.setDraft('game_filter', gameFilterSelect.value); }
@@ -982,6 +979,7 @@ return view.extend({
 		]);
 
 		var gamePortsTcpInput = E('input', {
+			'id': 'z2-gamePortsTcpInput',
 			'type': 'text',
 			'class': 'cbi-input-text z2-mono',
 			'placeholder': '1024-65535',
@@ -992,12 +990,13 @@ return view.extend({
 			}
 		});
 		var gamePortsTcpField = E('div', { 'class': 'z2-field' }, [
-			E('label', { 'class': 'z2-field-label' }, _('Game TCP Ports')),
+			E('label', { 'for': 'z2-gamePortsTcpInput', 'class': 'z2-field-label' }, _('Game TCP Ports')),
 			gamePortsTcpInput,
 			E('div', { 'class': 'z2-field-hint' }, _('Used when Game Filter is TCP or TCP + UDP'))
 		]);
 
 		var gamePortsUdpInput = E('input', {
+			'id': 'z2-gamePortsUdpInput',
 			'type': 'text',
 			'class': 'cbi-input-text z2-mono',
 			'placeholder': '1024-65535',
@@ -1008,12 +1007,13 @@ return view.extend({
 			}
 		});
 		var gamePortsUdpField = E('div', { 'class': 'z2-field' }, [
-			E('label', { 'class': 'z2-field-label' }, _('Game UDP Ports')),
+			E('label', { 'for': 'z2-gamePortsUdpInput', 'class': 'z2-field-label' }, _('Game UDP Ports')),
 			gamePortsUdpInput,
 			E('div', { 'class': 'z2-field-hint' }, _('Used when Game Filter is UDP or TCP + UDP'))
 		]);
 
 		var ipsetSelect = E('select', {
+			'id': 'z2-ipsetSelect',
 			'class': 'cbi-input-select',
 			'disabled': this.isReadonly ? 'disabled' : null,
 			'change': function() { self.setDraft('ipset_mode', ipsetSelect.value); }
@@ -1024,6 +1024,7 @@ return view.extend({
 		]);
 
 		var youtubeWsSelect = E('select', {
+			'id': 'z2-youtubeWsSelect',
 			'class': 'cbi-input-select',
 			'disabled': this.isReadonly ? 'disabled' : null,
 			'change': function() { self.setDraft('youtube_ws', youtubeWsSelect.value); }
@@ -1041,12 +1042,14 @@ return view.extend({
 		});
 
 		var discordFakeSelect = E('select', {
+			'id': 'z2-discordFakeSelect',
 			'class': 'cbi-input-select',
 			'disabled': this.isReadonly ? 'disabled' : null,
 			'change': function() { self.setDraft('active_fake_discord', discordFakeSelect.value); }
 		});
 
 		var gameFakeSelect = E('select', {
+			'id': 'z2-gameFakeSelect',
 			'class': 'cbi-input-select',
 			'disabled': this.isReadonly ? 'disabled' : null,
 			'change': function() { self.setDraft('active_fake_game', gameFakeSelect.value); }
@@ -1081,17 +1084,17 @@ return view.extend({
 			]),
 			E('div', { 'class': 'z2-toggle-grid' }, [
 				E('div', { 'class': 'z2-field' }, [
-					E('label', { 'class': 'z2-field-label' }, _('Game Filter')),
+					E('label', { 'for': 'z2-gameFilterSelect', 'class': 'z2-field-label' }, _('Game Filter')),
 					gameFilterSelect
 				]),
 				gamePortsTcpField,
 				gamePortsUdpField,
 				E('div', { 'class': 'z2-field' }, [
-					E('label', { 'class': 'z2-field-label' }, _('IPSet Filter')),
+					E('label', { 'for': 'z2-ipsetSelect', 'class': 'z2-field-label' }, _('IPSet Filter')),
 					ipsetSelect
 				]),
 				E('div', { 'class': 'z2-field' }, [
-					E('label', { 'class': 'z2-field-label' }, _('YouTube WS')),
+					E('label', { 'for': 'z2-youtubeWsSelect', 'class': 'z2-field-label' }, _('YouTube WS')),
 					youtubeWsSelect
 				]),
 				E('div', { 'class': 'z2-field' }, [
@@ -1102,11 +1105,11 @@ return view.extend({
 					])
 				]),
 				E('div', { 'class': 'z2-field' }, [
-					E('label', { 'class': 'z2-field-label' }, _('Discord UDP Fake')),
+					E('label', { 'for': 'z2-discordFakeSelect', 'class': 'z2-field-label' }, _('Discord UDP Fake')),
 					discordFakeSelect
 				]),
 				E('div', { 'class': 'z2-field' }, [
-					E('label', { 'class': 'z2-field-label' }, _('Game UDP Fake')),
+					E('label', { 'for': 'z2-gameFakeSelect', 'class': 'z2-field-label' }, _('Game UDP Fake')),
 					gameFakeSelect
 				])
 			])
@@ -1114,12 +1117,14 @@ return view.extend({
 
 		var expertModeBadge = E('span', { 'class': 'z2-badge muted' }, _('Inactive'));
 		var customTextarea = E('textarea', {
+			'aria-label': _('Custom Profile'),
 			'class': 'z2-textarea',
 			'rows': '16',
 			'disabled': this.isReadonly ? 'disabled' : null,
 			'placeholder': _('Paste or export nfqws2 arguments here (placeholders like {{LIST_GENERAL}}, {{FAKES_DIR}}, {{LUA_DIR}} are supported)...'),
 			'input': function() {
 				self.draft.custom_profile = customTextarea.value;
+				self.hideValidationResult();
 				self.updateStagedBar();
 			}
 		});
@@ -1156,6 +1161,9 @@ return view.extend({
 		]);
 
 		this.refs = {
+			summary: summary,
+			changePreset: changePreset,
+			presetsCard: presetsCard,
 			modePresetBtn: modePresetBtn,
 			modeExpertBtn: modeExpertBtn,
 			presetSectionHint: presetSectionHint,
@@ -1182,8 +1190,9 @@ return view.extend({
 		return E('div', { 'class': 'z2-wrap z2-stack' }, [
 			this.stagedBar.el,
 			headerCard,
-			presetsCard,
+			E('div', { 'class': 'z2-card z2-btn-row' }, [summary, changePreset]),
 			togglesCard,
+			presetsCard,
 			expertCard
 		]);
 	},

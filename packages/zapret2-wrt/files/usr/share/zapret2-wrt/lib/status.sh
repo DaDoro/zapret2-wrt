@@ -135,6 +135,42 @@ _z2_read_nfqws2_version() {
 	printf 'unknown\n'
 }
 
+# Shared by apply, watchdog, tester and status. A missing measurement (2)
+# must never confirm a launch or trigger a blind restart in the watchdog.
+z2_runtime_check() (
+	_rt_pid="$(z2_nfqws2_pid 2>/dev/null)" || _rt_pid=
+	if ! z2_is_uint "$_rt_pid" || [ "$_rt_pid" -le 0 ] || ! kill -0 "$_rt_pid" 2>/dev/null; then
+		echo nfqws2_not_running
+		return 1
+	fi
+	if [ ! -r "$Z2_NFQUEUE_PROC" ]; then
+		echo nfqueue_unavailable
+		return 2
+	fi
+	_rt_queue="$(awk -v q="$Z2_QNUM" '$1 == q { print "registered"; exit }' "$Z2_NFQUEUE_PROC" 2>/dev/null)" || {
+		echo nfqueue_unavailable
+		return 2
+	}
+	[ -n "$_rt_queue" ] || { echo nfqueue_missing; return 1; }
+	command -v nft >/dev/null 2>&1 || { echo nft_unavailable; return 2; }
+	_rt_table="$(nft list table inet "$Z2_NFT_TABLE" 2>/dev/null)" || { echo nft_table_missing; return 1; }
+	PORTS_TCP=""
+	PORTS_UDP=""
+	if [ -r "$Z2_RUN_DIR/ports.env" ]; then
+		. "$Z2_RUN_DIR/ports.env"
+	fi
+	# Match a queue statement for each active transport and this queue number.
+	# nft prints both "queue flags bypass to 200" and "queue num 200 bypass".
+	printf '%s\n' "$_rt_table" | awk -v tcp="$PORTS_TCP" -v udp="$PORTS_UDP" -v q="$Z2_QNUM" '
+		/queue/ && $0 ~ ("queue[ \t]+([a-z]+[ \t]+)*" q "([^0-9]|$)") {
+			if ($0 ~ /tcp (dport|sport)/) t = 1
+			if ($0 ~ /udp (dport|sport)/) u = 1
+		}
+		END { exit ((tcp != "" && !t) || (udp != "" && !u)) }
+	' || { echo nft_rules_missing; return 1; }
+	return 0
+)
+
 _z2_collect_status_vars() {
 	ST_NOW="$(date +%s 2>/dev/null || echo 0)"
 	z2_is_uint "$ST_NOW" || ST_NOW=0
@@ -146,6 +182,28 @@ _z2_collect_status_vars() {
 		ST_ENABLED="false"
 	fi
 
+	ST_SAVED_MODE="$(z2_uci_get main mode preset)"
+	ST_SAVED_PRESET="$(z2_uci_get main preset general_ALT13)"
+	[ "$ST_SAVED_MODE" != "expert" ] || ST_SAVED_PRESET="custom"
+	ST_SAVED_UCI="$Z2_UCI_FILE"
+	ST_PENDING=false
+	ST_PID="$(z2_nfqws2_pid 2>/dev/null || true)"
+	if [ -n "$ST_PID" ] && z2_is_uint "$ST_PID" && kill -0 "$ST_PID" 2>/dev/null; then
+		ST_RUNNING="true"
+		if [ -s "$Z2_RUN_DIR/active.uci" ]; then
+			Z2_UCI_FILE="$Z2_RUN_DIR/active.uci"
+			if command -v cmp >/dev/null 2>&1; then
+				cmp -s "$Z2_UCI_FILE" "${ST_SAVED_UCI:-$Z2_CONFIG_FILE}" || ST_PENDING=true
+			else
+				_act_hash="$(sha256sum < "$Z2_UCI_FILE")"
+				_cfg_hash="$(sha256sum < "${ST_SAVED_UCI:-$Z2_CONFIG_FILE}")"
+				[ "$_act_hash" = "$_cfg_hash" ] || ST_PENDING=true
+			fi
+		fi
+	else
+		ST_RUNNING="false"
+		ST_PID=0
+	fi
 	ST_MODE="$(z2_uci_get main mode preset)"
 	ST_PRESET_UCI="$(z2_uci_get main preset general_ALT13)"
 	ST_DEBUG_LOG="$(z2_uci_get main debug_log 0)"
@@ -161,12 +219,10 @@ _z2_collect_status_vars() {
 	ST_YOUTUBE_WS="$(z2_uci_get flowseal youtube_ws disabled)"
 	ST_FLOWOFFLOAD="$(z2_uci_get network flowoffload hardware)"
 
-	ST_PID="$(z2_nfqws2_pid 2>/dev/null || true)"
-	if [ -n "$ST_PID" ] && z2_is_uint "$ST_PID" && kill -0 "$ST_PID" 2>/dev/null; then
-		ST_RUNNING="true"
-	else
-		ST_RUNNING="false"
-		ST_PID=0
+	Z2_UCI_FILE="$ST_SAVED_UCI"
+	if [ -r "$Z2_RUN_DIR/debug_until" ]; then
+		read -r _debug_until < "$Z2_RUN_DIR/debug_until" || true
+		if z2_is_uint "$_debug_until" && [ "$_debug_until" -gt "$ST_NOW" ]; then ST_DEBUG_LOG=1; fi
 	fi
 
 	ST_UPTIME=0
@@ -198,9 +254,9 @@ _z2_collect_status_vars() {
 		fi
 	fi
 
-	ST_RESPAWN=0
+	ST_RESPAWN=null
 	if [ -r "$Z2_RUN_DIR/respawn_count" ]; then
-		rc_val="$(awk 'NR == 1 { print $1; exit }' "$Z2_RUN_DIR/respawn_count" 2>/dev/null || echo 0)"
+		rc_val="$(awk 'NR == 1 { print $1; exit }' "$Z2_RUN_DIR/respawn_count" 2>/dev/null || true)"
 		z2_is_uint "$rc_val" && ST_RESPAWN="$rc_val"
 	fi
 
@@ -212,9 +268,10 @@ _z2_collect_status_vars() {
 	ST_PORTS_UDP=""
 	ST_PRESET_ID="$ST_PRESET_UCI"
 	ST_PRESET_NAME="$ST_PRESET_UCI"
+	if [ "$ST_MODE" = expert ]; then ST_PRESET_ID=custom; ST_PRESET_NAME=custom; fi
 	ST_TCP_TS_RAW="0"
 
-	if [ -r "$Z2_RUN_DIR/ports.env" ]; then
+	if [ "$ST_RUNNING" = true ] && [ -r "$Z2_RUN_DIR/ports.env" ]; then
 		PORTS_TCP=""
 		PORTS_UDP=""
 		PRESET_ID=""
@@ -248,8 +305,8 @@ _z2_collect_status_vars() {
 	z2_is_uint "$excl_macs" || excl_macs=0
 	ST_EXCLUDED_DEVICES=$((excl_ips + excl_macs))
 
-	ST_PKT_TCP=0
-	ST_PKT_UDP=0
+	ST_PKT_TCP=null
+	ST_PKT_UDP=null
 	if command -v z2_nft_packets_counters >/dev/null 2>&1; then
 		cnts="$(z2_nft_packets_counters 2>/dev/null || true)"
 		p_tcp="$(printf '%s\n' "$cnts" | awk '{ print $1; exit }')"
@@ -258,8 +315,8 @@ _z2_collect_status_vars() {
 		z2_is_uint "$p_udp" && ST_PKT_UDP="$p_udp"
 	fi
 
-	ST_QUEUE_DROPPED=0
-	ST_USER_DROPPED=0
+	ST_QUEUE_DROPPED=null
+	ST_USER_DROPPED=null
 	if [ -r "$Z2_NFQUEUE_PROC" ]; then
 		# Linux nfnetlink_queue: qnum peer_pid queue_total copy_mode copy_range queue_dropped user_dropped id_seq refcnt
 		qline="$(Z2_Q="$Z2_QNUM" awk '$1 == ENVIRON["Z2_Q"] { print $6, $7; exit }' "$Z2_NFQUEUE_PROC" 2>/dev/null || true)"
@@ -269,16 +326,11 @@ _z2_collect_status_vars() {
 		z2_is_uint "$ud" && ST_USER_DROPPED="$ud"
 	fi
 
-	ST_NFT_MISSING=0
-	if command -v z2_nft_table_exists >/dev/null 2>&1; then
-		if ! z2_nft_table_exists 2>/dev/null; then
-			ST_NFT_MISSING=1
-		fi
-	elif command -v nft >/dev/null 2>&1; then
-		if ! nft list table inet "$Z2_NFT_TABLE" >/dev/null 2>&1; then
-			ST_NFT_MISSING=1
-		fi
-	fi
+	ST_RUNTIME_RC=0
+	ST_RUNTIME_ISSUE="$(z2_runtime_check)" || ST_RUNTIME_RC=$?
+	case "$ST_RUNTIME_ISSUE" in
+		nft_*|nfqws2_not_running) ST_PKT_TCP=null; ST_PKT_UDP=null ;;
+	esac
 
 	ST_ISSUES_JSON=""
 	ST_HAS_ISSUES=0
@@ -293,12 +345,15 @@ _z2_collect_status_vars() {
 	}
 	[ "$ST_FW4_CONFLICT" = "true" ] && _z2_add_issue "fw4_offload_conflict"
 	[ "$ST_DEBUG_LOG" = "1" ] && _z2_add_issue "debug_log_enabled"
-	[ "$ST_QUEUE_DROPPED" -gt 0 ] && _z2_add_issue "queue_dropped"
+	if z2_is_uint "$ST_QUEUE_DROPPED" && [ "$ST_QUEUE_DROPPED" -gt 0 ]; then
+		_z2_add_issue "queue_dropped"
+	fi
 
-	if [ "$ST_ENABLED" = "false" ] && [ "$ST_RUNNING" = "false" ]; then
+	if [ "$ST_RUNNING" = "false" ] && { [ "$ST_ENABLED" = "false" ] || [ -f "$Z2_RUN_DIR/manual-stop" ]; }; then
 		ST_HEALTH="stopped"
-	elif [ "$ST_ENABLED" = "true" ] && { [ "$ST_RUNNING" = "false" ] || [ "$ST_NFT_MISSING" -eq 1 ]; }; then
-		ST_HEALTH="down"
+	elif [ "$ST_RUNTIME_RC" -ne 0 ]; then
+		_z2_add_issue "$ST_RUNTIME_ISSUE"
+		if [ "$ST_RUNTIME_RC" -eq 2 ]; then ST_HEALTH="unknown"; else ST_HEALTH="down"; fi
 	elif [ "$ST_HAS_ISSUES" -eq 1 ]; then
 		ST_HEALTH="degraded"
 	else
@@ -363,6 +418,11 @@ z2_status_json() {
     "nfqws2": "$j_ver_nfq",
     "presets": "$j_ver_pre"
   },
+  "saved": {
+    "pending": $ST_PENDING,
+    "mode": "$(z2_json_escape "$ST_SAVED_MODE")",
+    "id": "$(z2_json_escape "$ST_SAVED_PRESET")"
+  },
   "strategy": {
     "mode": "$j_mode",
     "name": "$j_pname",
@@ -411,6 +471,9 @@ z2_status_human() {
 		"$ST_VER_PKG" "$ST_VER_NFQ" "$ST_VER_PRESETS"
 	printf '  strategy: %s (%s, mode=%s, tcp_ts=%s)\n' \
 		"$ST_PRESET_NAME" "$ST_PRESET_ID" "$ST_MODE" "$ST_TCP_TS"
+	if [ "$ST_PENDING" = "true" ]; then
+		printf '  pending:  %s (%s)\n' "$ST_SAVED_PRESET" "$ST_SAVED_MODE"
+	fi
 	printf '  toggles:  game=%s ipset=%s youtube_ws=%s autohostlist=%s\n' \
 		"$ST_GAME_FILTER" "$ST_IPSET_MODE" "$ST_YOUTUBE_WS" "$ST_AUTOHOST"
 	printf '  network:  tcp=[%s] udp=[%s] offload=%s fw4_conflict=%s excluded=%s\n' \

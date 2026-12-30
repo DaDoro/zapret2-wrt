@@ -19,7 +19,7 @@ description: "Ответы на частые вопросы о zapret2-wrt: ко
 
 `zapret2-wrt` сам управляет offload безопасно через собственный `flowoffload` (`hardware` / `software` / `none`). Чтобы убрать конфликт:
 
-- **В 1 клик в LuCI:** нажмите кнопку исправления в баннере на вкладке **Обзор** или **Настройки и диагностика**.
+- **В LuCI** подтвердите исправление на вкладке **Обзор** или **Настройки и диагностика**. Программная разгрузка отключится для всего роутера, firewall перезагрузится, а Zapret2 перейдёт в аппаратный режим. Соединения могут прерваться.
 - **Через CLI / `ubus`:**
   ```sh
   ubus call zapret2 fix_fw4_offload
@@ -79,7 +79,7 @@ netsh int tcp set global timestamps=enabled
 
 ### Как откатить неудачное изменение и сделать резервную копию?
 
-Перед каждым `zapret2-ctl apply` создаётся снимок `last-good/` и запускается проверка `--dry-run`. При сбое откат происходит автоматически. Ручной откат:
+После успешного применения контроллер хранит подтверждённый и предыдущий снимки. При отказе запуска он пытается вернуть подтверждённую конфигурацию. Проверьте результат в статусе и журнале. Возврат к предыдущему снимку выполняется командой
 
 ```sh
 zapret2-ctl rollback
@@ -107,7 +107,7 @@ OpenWrt's global `flow_offloading` (`firewall.@defaults[0].flow_offloading='1'`)
 
 `zapret2-wrt` manages flow offloading safely via its own `flowoffload` setting (`hardware` / `software` / `none`). To fix the conflict:
 
-- **1-click in LuCI:** click the fix button in the banner on **Overview** or **Settings & Diagnostics**.
+- **In LuCI** confirm the change on **Overview** or **Settings & Diagnostics**. The fix disables software offloading router-wide, reloads the firewall and sets Zapret2 to hardware mode. Connections may be interrupted.
 - **Via CLI / `ubus`:**
   ```sh
   ubus call zapret2 fix_fw4_offload
@@ -167,7 +167,7 @@ Yes. During install, `90-zapret2-wrt` adds both paths to `/etc/sysupgrade.conf`:
 
 ### How do I roll back a bad change or create a backup?
 
-Every `zapret2-ctl apply` snapshots `last-good/` and runs `--dry-run` validation before switching; if the new config fails, it rolls back automatically. Manual rollback:
+After a successful apply the controller keeps the confirmed and previous snapshots. If startup fails, check whether recovery succeeded in the status and log. To restore the previous snapshot, run
 
 ```sh
 zapret2-ctl rollback

@@ -107,7 +107,7 @@ zapret2-ctl apply --reason migration
 zapret2-ctl status
 ```
 
-- Если в `issues` указано `fw4_offload_conflict` — исправьте в 1 клик в LuCI (**Обзор** или **Настройки и диагностика**) либо через `ubus call zapret2 fix_fw4_offload`. Подробнее см. [FAQ](FAQ.md#fw4_offload_conflict).
+- Если в `issues` указано `fw4_offload_conflict` — проверьте последствия отключения программной разгрузки на всём роутере и подтвердите изменение в LuCI (**Обзор** или **Настройки и диагностика**) либо через `ubus call zapret2 fix_fw4_offload`. Подробнее см. [FAQ](FAQ.md#fw4_offload_conflict).
 - Запустите встроенный тестер стратегий, чтобы подобрать оптимальную комбинацию для вашего провайдера:
 
 ```sh
@@ -225,7 +225,7 @@ Inspect service health and check for `firewall.@defaults[0].flow_offloading` con
 zapret2-ctl status
 ```
 
-- If `issues` reports `fw4_offload_conflict`, fix it in 1 click in LuCI (**Overview** or **Settings & Diagnostics**) or via `ubus call zapret2 fix_fw4_offload`. See [FAQ](FAQ.md#fw4_offload_conflict-en).
+- If `issues` reports `fw4_offload_conflict`, review the effects of disabling software offloading router-wide and confirm in LuCI (**Overview** or **Settings & Diagnostics**) or via `ubus call zapret2 fix_fw4_offload`. See [FAQ](FAQ.md#fw4_offload_conflict-en).
 - Run the built-in Strategy Tester to pick the best preset for your ISP:
 
 ```sh

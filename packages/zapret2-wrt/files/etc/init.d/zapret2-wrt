@@ -12,6 +12,17 @@ Z2_LIB_DIR="${Z2_SHARE_DIR}/lib"
 [ -r "${Z2_LIB_DIR}/status.sh" ] && . "${Z2_LIB_DIR}/status.sh"
 [ -r "${Z2_LIB_DIR}/hooks.sh" ] && . "${Z2_LIB_DIR}/hooks.sh"
 
+# rc.common calls procd_kill even when stop_service returns an error.
+# Reject external operations before rc.common enters stop/restart/reload.
+case "${action:-}" in
+	boot|start|stop|restart|reload)
+		if [ "${Z2_TESTER_INTERNAL:-0}" != 1 ]; then
+			z2_lock_acquire || exit 1
+			trap 'z2_lock_release' EXIT
+		fi
+		;;
+esac
+
 start_service() {
 	enabled="$(z2_uci_get main enabled 0)"
 	if [ "$enabled" != "1" ]; then
@@ -25,9 +36,12 @@ start_service() {
 		return 1
 	fi
 
-	if [ ! -r "${Z2_RUN_DIR}/args.conf" ] || [ ! -r "${Z2_RUN_DIR}/ports.env" ]; then
-		/usr/bin/zapret2-ctl render || return 1
+	# A regular start may follow an upgrade or a UCI change. Only the
+	# controller and tester can supply an already validated generation.
+	if [ "${Z2_PREPARED:-0}" != 1 ]; then
+		/usr/bin/zapret2-ctl render checked || return 1
 	fi
+	[ -s "$Z2_RUN_DIR/args.conf" ] && [ -s "$Z2_RUN_DIR/ports.env" ] || return 1
 
 	ACTIVE_FAKE_DISCORD=""
 	ACTIVE_FAKE_GAME=""
@@ -52,6 +66,7 @@ start_service() {
 	procd_close_instance
 
 	z2_nft_start "${Z2_RUN_DIR}/ports.env" || return 1
+	if [ "${Z2_TESTER_INTERNAL:-0}" != 1 ]; then rm -f "$Z2_RUN_DIR/manual-stop"; fi
 
 	if [ "${Z2_SUPPRESS_INIT_EVENT:-0}" != "1" ]; then
 		if command -v z2_emit_event >/dev/null 2>&1; then
@@ -66,6 +81,9 @@ start_service() {
 }
 
 stop_service() {
+	if [ "${action:-}" = stop ] && [ "${Z2_TESTER_INTERNAL:-0}" != 1 ]; then
+		: > "$Z2_RUN_DIR/manual-stop"
+	fi
 	z2_nft_stop
 	if [ "${Z2_SUPPRESS_INIT_EVENT:-0}" != "1" ]; then
 		if command -v z2_emit_event >/dev/null 2>&1; then

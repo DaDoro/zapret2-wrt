@@ -710,9 +710,9 @@ def test_on_router_bat_importer_and_real_nfqws2() -> None:
                 'echo "@@SAVE_PATH@@"',
                 'sh "$WORK/bin/zapret2-ctl" import-bat /ro/tmp/bats/real_ALT13.bat --save-preset custom_alt13 --name "Custom ALT13"',
                 'echo "@@PRESET_EXISTS@@"',
-                'test -f "$WORK/etc/presets/custom_alt13.preset" && echo "YES" || echo "NO"',
+                'test -f "$WORK/etc/imports/custom_alt13.preset" && echo "YES" || echo "NO"',
                 'echo "@@PRESET_BODY@@"',
-                'cat "$WORK/etc/presets/custom_alt13.preset"',
+                'cat "$WORK/etc/imports/custom_alt13.preset"',
                 'sh "$WORK/bin/zapret2-ctl" set-toggle preset custom_alt13',
                 'sh "$WORK/bin/zapret2-ctl" render',
                 'echo "@@VALIDATE_START@@"',
@@ -918,6 +918,7 @@ def test_devices_discovery_and_exclusions() -> None:
             'export Z2_FLOW_DEVS="lan1 lan2 wan"',
             'echo "@@DEVICES_INITIAL@@"',
             'sh "$WORK/bin/zapret2-ctl" devices list --json',
+            'echo "@@DEVICES_SAVE@@"',
             'sh "$WORK/bin/zapret2-ctl" devices exclude 192.168.1.212',
             'sh "$WORK/bin/zapret2-ctl" devices exclude AA:BB:CC:DD:EE:FF',
             'echo "@@INVALID_EXCL@@"',
@@ -949,6 +950,7 @@ def test_devices_discovery_and_exclusions() -> None:
         for ip in ("192.168.1.212", "192.168.1.105", "192.168.1.150", "192.168.1.199"):
             assert ip in devices_dump, f"Expected discovered IP {ip} in devices list: {devices_list!r}"
 
+        assert sec["DEVICES_SAVE"].splitlines() == ["deferred", "deferred"]
         assert sec["INVALID_EXCL"].strip() == "INVALID_REJECTED"
 
         uci_excl = sec["UCI_EXCLUDED"]

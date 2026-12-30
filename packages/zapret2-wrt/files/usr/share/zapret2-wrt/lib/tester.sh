@@ -75,12 +75,11 @@ z2_test_is_running() {
 	if [ -f "$_zt_ldir/pid" ]; then
 		_zt_lpid="$(awk 'NR == 1 { gsub(/\r/, ""); print $1; exit }' "$_zt_ldir/pid" 2>/dev/null || true)"
 		if z2_is_uint "$_zt_lpid" && [ "$_zt_lpid" -gt 0 ]; then
-			if kill -0 "$_zt_lpid" 2>/dev/null; then
+			if kill -0 "$_zt_lpid" 2>/dev/null && ! grep -q '^State:[[:space:]]*Z' "/proc/$_zt_lpid/status" 2>/dev/null; then
 				return 0
 			fi
 		fi
 	fi
-	rm -rf "$_zt_ldir"
 	return 1
 }
 
@@ -92,6 +91,8 @@ _zt_lock_acquire() {
 	if z2_test_is_running; then
 		return 1
 	fi
+	# Caller holds the common lock, so it is safe to remove a stale job.
+	[ ! -d "$_zt_ldir" ] || _zt_lock_release force
 	mkdir "$_zt_ldir" 2>/dev/null || return 1
 	printf '%s\n' "$_zt_la_pid" > "$_zt_ldir/pid" || {
 		rm -rf "$_zt_ldir"
@@ -185,6 +186,7 @@ _zt_preset_name() {
 _zt_list_all_presets() {
 	(
 		for _zt_lap_dir in \
+			"$Z2_ETC_DIR/imports" \
 			"$Z2_ETC_DIR/presets" \
 			"$Z2_ETC_DIR/presets/presets" \
 			"$Z2_SHARE_DIR/presets"
@@ -396,7 +398,7 @@ _zt_fetch_ggc_mapping() {
 		return $?
 	fi
 	if command -v uclient-fetch >/dev/null 2>&1; then
-		uclient-fetch -q --timeout=4 -O - "$_zt_fgm_url" 2>/dev/null
+		uclient-fetch --timeout=4 -O - "$_zt_fgm_url" 2>/dev/null
 		return $?
 	fi
 	return 1
@@ -701,8 +703,10 @@ _zt_probe_url() {
 			code = (code_s ~ /^[0-9]+$/ ? code_s + 0 : 0)
 			ms = (time_s ~ /^[0-9]+(\.[0-9]+)?$/ ? int((time_s + 0) * 1000) : 0)
 			if (ms < 0) ms = 0
-			if (code >= 100 && code <= 599) {
+			if (rc == 0 && code >= 200 && code < 400) {
 				printf "ok %d %d ok\n", code, ms
+			} else if (rc == 0 && code >= 100 && code <= 599) {
+				printf "fail %d %d http_status\n", code, ms
 			} else if (rc == 28) {
 				printf "fail %d %d timeout\n", code, ms
 			} else if (rc == 35 || rc == 56 || err ~ /reset|ssl|tls|handshake/) {
@@ -721,7 +725,7 @@ _zt_probe_url() {
 	if command -v uclient-fetch >/dev/null 2>&1; then
 		_zt_pu_t0="$(_zt_now_ms)"
 		_zt_pu_rc=0
-		uclient-fetch -q --timeout="$_zt_pu_timeout" -O /dev/null "$_zt_pu_url" 2>"$_zt_pu_err" || _zt_pu_rc=$?
+		uclient-fetch --timeout="$_zt_pu_timeout" -O /dev/null "$_zt_pu_url" 2>"$_zt_pu_err" || _zt_pu_rc=$?
 		_zt_pu_t1="$(_zt_now_ms)"
 		_zt_pu_ms=$((_zt_pu_t1 - _zt_pu_t0))
 		[ "$_zt_pu_ms" -ge 0 ] || _zt_pu_ms=0
@@ -730,7 +734,7 @@ _zt_probe_url() {
 		rm -f "$_zt_pu_err"
 
 		if [ "$_zt_pu_rc" -eq 0 ]; then
-			printf 'ok 200 %s ok\n' "$_zt_pu_ms"
+			printf 'ok 0 %s fetched\n' "$_zt_pu_ms"
 			return 0
 		fi
 		Z2_ZT_MS="$_zt_pu_ms" Z2_ZT_ERR="$_zt_pu_errmsg" awk 'BEGIN {
@@ -739,7 +743,7 @@ _zt_probe_url() {
 			low = tolower(raw)
 			if (match(raw, /HTTP error [1-5][0-9][0-9]/)) {
 				code = substr(raw, RSTART + 11, 3) + 0
-				printf "ok %d %d ok\n", code, ms
+				printf "fail %d %d http_error\n", code, ms
 			} else if (low ~ /timed? ?out|timeout/) {
 				printf "fail 0 %d timeout\n", ms
 			} else if (low ~ /reset|ssl|tls|handshake/) {
@@ -809,8 +813,10 @@ _zt_build_row_json() {
 		{
 			if (NR > 1) printf ","
 			ok_b = ($3 == "ok" ? "true" : "false")
-			printf "{\"key\":\"%s\",\"url\":\"%s\",\"ok\":%s,\"code\":%d,\"ms\":%d,\"reason\":\"%s\"}",
-				jesc($1), jesc($2), ok_b, ($4 + 0), ($5 + 0), jesc($6)
+			replied = ($4 >= 100 && $4 <= 599 || $3 == "ok" ? "true" : "false")
+			complete = ($3 == "ok" || $6 == "http_status" ? "true" : "false")
+			printf "{\"key\":\"%s\",\"url\":\"%s\",\"ok\":%s,\"responded\":%s,\"completed\":%s,\"code\":%d,\"ms\":%d,\"reason\":\"%s\"}",
+				jesc($1), jesc($2), ok_b, replied, complete, ($4 + 0), ($5 + 0), jesc($6)
 		}' "$_zt_br_targets_tsv"
 	fi
 	printf ']}'
@@ -837,7 +843,7 @@ _zt_write_state_json() {
 	_zt_ws_meta_tsv="${18}"
 
 	{
-		printf '{"schema":1,"job_id":"%s","state":"%s","is_running":%s,"mode":"%s","timeout":%s,"started_at":%s,"finished_at":%s,"step":%s,"total_steps":%s,"current_name":"%s","current_id":"%s","current_ws":"%s","baseline_score":%s,"total_targets":%s,"best_strategy":"%s","best_name":"%s","best_youtube_ws":"%s","best_score":%s,"best_delta":%s,"best_avg_ms":%s,"restored":%s,"results":[' \
+		printf '{"schema":1,"job_id":"%s","state":"%s","is_running":%s,"mode":"%s","timeout":%s,"started_at":%s,"finished_at":%s,"step":%s,"total_steps":%s,"current_name":"%s","current_id":"%s","current_ws":"%s","baseline_score":%s,"total_targets":%s,"best_strategy":"%s","best_name":"%s","best_youtube_ws":"%s","best_score":%s,"best_delta":%s,"best_avg_ms":%s,"restored":%s,"error":"%s","restore_error":"%s","initial_score":%s,"results":[' \
 			"$(z2_json_escape "$_zt_job_id")" \
 			"$(z2_json_escape "$_zt_ws_state")" \
 			"$_zt_ws_running" \
@@ -858,7 +864,10 @@ _zt_write_state_json() {
 			"$_zt_ws_best_score" \
 			"$_zt_ws_best_delta" \
 			"$_zt_ws_best_avg" \
-			"$_zt_ws_restored"
+			"$_zt_ws_restored" \
+			"$(z2_json_escape "${_zt_error:-}")" \
+			"$(z2_json_escape "${_zt_restore_error:-}")" \
+			"${_zt_initial_score:-null}"
 
 		if [ -n "$_zt_ws_meta_tsv" ] && [ -s "$_zt_ws_meta_tsv" ]; then
 			_zt_ws_first=1
@@ -915,7 +924,13 @@ _zt_write_report_txt() {
 		printf 'Mode:      %s\n' "$_zt_mode"
 		printf 'Timeout:   %ss\n' "$_zt_timeout"
 		printf 'Timestamp: %s\n' "$_zt_wr_ts"
-		printf 'Baseline:  %s/%s\n' "$_zt_baseline_score" "$_zt_total_targets"
+		if [ "$_zt_compare" = 1 ]; then
+			printf 'Baseline:  %s/%s\n' "$_zt_baseline_score" "$_zt_total_targets"
+			printf 'Restored:  %s\n' "$_zt_restored"
+		fi
+		[ "$_zt_initial_score" = null ] || printf 'Initial:   %s/%s\n' "$_zt_initial_score" "$_zt_total_targets"
+		[ -z "$_zt_error" ] || printf 'Error:     %s\n' "$_zt_error"
+		[ -z "$_zt_restore_error" ] || printf 'Restore:   %s\n' "$_zt_restore_error"
 		if [ -n "$_zt_best_id" ]; then
 			printf 'Winner:    %s' "$_zt_best_id"
 			[ -n "$_zt_best_ws" ] && printf ' (youtube_ws=%s)' "$_zt_best_ws"
@@ -1060,6 +1075,142 @@ _zt_append_row() {
 		"$_zt_ar_jfile" "$_zt_ar_tfile" "$_zt_ar_has_gv" >> "$_zt_meta_tsv"
 }
 
+# A worker can be killed while its init child is still changing the service.
+# Publish the PID that will exec init, then check the worker is still alive.
+# This closes both races: recovery waits for an in-flight call and a late
+# child refuses to start after recovery. A fresh shell gives us its real PID.
+_zt_call_init() (
+	export Z2_SUPPRESS_INIT_EVENT=1
+	[ "$1" != restart ] || export Z2_PREPARED=1
+	if [ -z "${_zt_job_id:-}" ]; then
+		# Crash recovery already holds the common lock and has no live worker.
+		"$Z2_INIT_SCRIPT" "$1"
+		return $?
+	fi
+	_zt_init_rc=0
+	sh -c '
+		printf "%s\n" "$$" > "$1/init.$2" || exit 1
+		read -r job < "$1/job" && [ "$job" = "$2" ] &&
+			read -r worker < "$1/pid" && kill -0 "$worker" 2>/dev/null || exit 1
+		! grep -q "^State:[[:space:]]*Z" "/proc/$worker/status" 2>/dev/null || exit 1
+		exec "$3" "$4"
+	' sh "$Z2_JOBS_DIR/test.lock" "$_zt_job_id" "$Z2_INIT_SCRIPT" "$1" || _zt_init_rc=$?
+	rm -f "$Z2_JOBS_DIR/test.lock/init.$_zt_job_id"
+	return "$_zt_init_rc"
+)
+
+_zt_stop_checked() {
+	_zt_call_init stop >/dev/null 2>&1 || { echo stop_failed; return 1; }
+	_zt_settle
+	if z2_nfqws2_pid >/dev/null 2>&1; then echo still_running; return 1; fi
+	if [ -r "$Z2_NFQUEUE_PROC" ] && awk -v q="$Z2_QNUM" '$1 == q { found=1 } END { exit !found }' "$Z2_NFQUEUE_PROC"; then
+		echo queue_still_registered
+		return 1
+	fi
+	if command -v nft >/dev/null 2>&1 && nft list table inet "$Z2_NFT_TABLE" >/dev/null 2>&1; then
+		echo rules_still_installed
+		return 1
+	fi
+	return 0
+}
+
+_zt_restart_checked() {
+	_zt_old_pid="$(z2_nfqws2_pid 2>/dev/null || true)"
+	_zt_call_init restart >/dev/null 2>&1 || { echo restart_failed; return 1; }
+	_zt_settle
+	z2_runtime_check || return 1
+	_zt_new_pid="$(z2_nfqws2_pid 2>/dev/null)" || { echo nfqws2_not_running; return 1; }
+	[ "$_zt_new_pid" != "$_zt_old_pid" ] || { echo pid_unchanged; return 1; }
+}
+
+# The production runtime tree stays untouched. Only the test process and the
+# init call for a particular candidate see its temporary configuration.
+_zt_start_candidate() (
+	export Z2_RUN_DIR="$_zt_work_dir/runtime"
+	export Z2_UCI_FILE="$Z2_RUN_DIR/active.uci"
+	export Z2_AUTOHOSTLIST_FILE="$Z2_RUN_DIR/autohostlist.txt"
+	mkdir -p "$Z2_RUN_DIR" && cp "$_zt_cfg" "$Z2_UCI_FILE" &&
+		z2_uci_set main enabled 1 && z2_uci_set main mode "$_zt_c_mode" &&
+		z2_uci_set main preset "$_zt_c_id" && z2_uci_set flowseal youtube_ws "$_zt_c_ws" ||
+		{ echo config_failed; return 1; }
+	if [ ! -d "$Z2_RUN_DIR/lists" ]; then
+		Z2_STAGING=1 z2_prepare_lists "$Z2_RUN_DIR/lists" >/dev/null 2>&1 ||
+			{ echo lists_failed; return 1; }
+	fi
+	if [ -f "$Z2_ETC_DIR/lists/autohostlist.txt" ]; then
+		cp "$Z2_ETC_DIR/lists/autohostlist.txt" "$Z2_AUTOHOSTLIST_FILE" || { echo lists_failed; return 1; }
+	else
+		: > "$Z2_AUTOHOSTLIST_FILE" || { echo lists_failed; return 1; }
+	fi
+	_z2_ensure_autohostlist_owner "$Z2_AUTOHOSTLIST_FILE"
+	z2_render "$Z2_RUN_DIR/args.conf" "$Z2_RUN_DIR/ports.env" >/dev/null 2>&1 ||
+		{ echo render_failed; return 1; }
+	z2_validate "$Z2_RUN_DIR/args.conf" "$Z2_RUN_DIR/ports.env" >/dev/null 2>&1 ||
+		{ echo validation_failed; return 1; }
+	_zt_restart_checked
+)
+
+_zt_restore_original() (
+	export Z2_TESTER_INTERNAL=1
+	if [ "$1" = 1 ]; then
+		if [ -s "$Z2_RUN_DIR/active.uci" ]; then export Z2_UCI_FILE="$Z2_RUN_DIR/active.uci"; fi
+		_zt_restart_checked
+	else
+		_zt_stop_checked
+	fi
+)
+
+# Invoked under the common lock before any writer, including watchdog. The
+# recovery marker only contains a boolean and a generated job id, never UCI.
+z2_test_recover() {
+	# A supervisor delayed by a concurrent status query must never touch a
+	# subsequent job. Check the id again here, under the common lock.
+	if [ -n "${Z2_RECOVER_TEST_JOB:-}" ]; then
+		[ "$(cat "$Z2_JOBS_DIR/test.lock/job" 2>/dev/null)" = "$Z2_RECOVER_TEST_JOB" ] || return 0
+	fi
+	_zt_rec_file="$Z2_JOBS_DIR/test.state.json"
+	[ -r "$_zt_rec_file" ] || return 0
+	grep -q '"state":"running"' "$_zt_rec_file" || return 0
+	z2_test_is_running && return 0
+	_zt_rec_restored=null
+	_zt_rec_error=""
+	if [ -r "$Z2_JOBS_DIR/test.recover" ]; then
+		read -r _zt_rec_running _zt_rec_job < "$Z2_JOBS_DIR/test.recover" || return 1
+		[ "$(cat "$Z2_JOBS_DIR/test.lock/job" 2>/dev/null)" = "$_zt_rec_job" ] || return 1
+		_zt_init_pid="$(cat "$Z2_JOBS_DIR/test.lock/init.$_zt_rec_job" 2>/dev/null || true)"
+		_zt_wait=0
+		while z2_is_uint "$_zt_init_pid" && kill -0 "$_zt_init_pid" 2>/dev/null &&
+		      ! grep -q '^State:[[:space:]]*Z' "/proc/$_zt_init_pid/status" 2>/dev/null; do
+			# Leave the marker in place for the next recovery attempt if
+			# init hangs. Never confirm a restore while it can be undone.
+			[ "$_zt_wait" -lt 20 ] || return 1
+			sleep 1
+			_zt_wait=$((_zt_wait + 1))
+		done
+		if _zt_rec_error="$(_zt_restore_original "$_zt_rec_running")"; then
+			_zt_rec_restored=true
+		else
+			_zt_rec_restored=false
+		fi
+		case "$_zt_rec_job" in
+			''|*[!0-9a-z-]*) ;;
+			test-*) rm -rf "$Z2_JOBS_DIR/.work_$_zt_rec_job" ;;
+		esac
+	fi
+	awk -v now="$(_zt_now_sec)" -v restored="$_zt_rec_restored" -v err="$_zt_rec_error" '{
+		sub(/"state":"running"/, "\"state\":\"error\"")
+		sub(/"is_running":true/, "\"is_running\":false")
+		sub(/"finished_at":0/, "\"finished_at\":" now)
+		sub(/"restored":false/, "\"restored\":" restored)
+		sub(/"error":"[^"]*"/, "\"error\":\"worker_lost\"")
+		sub(/"restore_error":""/, "\"restore_error\":\"" err "\"")
+		print
+	}' "$_zt_rec_file" | _zt_write_atomic "$_zt_rec_file" || return 1
+	rm -f "$Z2_JOBS_DIR/test.recover" "$Z2_JOBS_DIR/test.pid" "$Z2_JOBS_DIR/test.cancel"
+	_zt_lock_release force
+	[ "$_zt_rec_restored" != false ]
+}
+
 _zt_restore_and_finalize() {
 	if [ "${_zt_finalized:-0}" -eq 1 ]; then
 		return 0
@@ -1075,19 +1226,13 @@ _zt_restore_and_finalize() {
 		fi
 	fi
 
-	# Restore original UCI config and service state unconditionally
-	if [ "${_zt_snapshot_taken:-0}" -eq 1 ]; then
-		z2_uci_set main mode "$_zt_orig_mode" >/dev/null 2>&1 || true
-		z2_uci_set main preset "$_zt_orig_preset" >/dev/null 2>&1 || true
-		z2_uci_set flowseal youtube_ws "$_zt_orig_ws" >/dev/null 2>&1 || true
-		z2_uci_commit >/dev/null 2>&1 || true
-
-		if [ "$_zt_orig_running" -eq 1 ]; then
-			z2_prepare_lists "$Z2_RUN_DIR/lists" >/dev/null 2>&1 || true
-			z2_render "$Z2_RUN_DIR/args.conf" "$Z2_RUN_DIR/ports.env" >/dev/null 2>&1 || true
-			Z2_SUPPRESS_INIT_EVENT=1 "$Z2_INIT_SCRIPT" restart >/dev/null 2>&1 || true
+	_zt_restored=null
+	if [ "$_zt_snapshot_taken" = 1 ]; then
+		if _zt_restore_error="$(_zt_restore_original "$_zt_orig_running")"; then
+			_zt_restored=true
 		else
-			Z2_SUPPRESS_INIT_EVENT=1 "$Z2_INIT_SCRIPT" stop >/dev/null 2>&1 || true
+			_zt_restored=false
+			_zt_state="error"
 		fi
 	fi
 
@@ -1101,14 +1246,15 @@ _zt_restore_and_finalize() {
 	_zt_best_delta=0
 	_zt_best_avg=0
 
-	if [ -s "$_zt_sorted_tsv" ]; then
+	if [ "$_zt_state" = completed ] && [ "$_zt_restored" = true ] && [ -s "$_zt_sorted_tsv" ]; then
 		_zt_rf_sep="$(_zt_us)"
 		while IFS="$_zt_rf_sep" read -r \
 			_zt_b_id _zt_b_name _zt_b_mode _zt_b_ws _zt_b_base _zt_b_valid \
 			_zt_b_pass _zt_b_tot _zt_b_pct _zt_b_delta _zt_b_avg _zt_b_err \
 			_zt_b_jfile _zt_b_tfile _zt_b_has_gv
 		do
-			if [ "$_zt_b_base" != "1" ] && [ "$_zt_b_valid" = "1" ]; then
+			if [ "$_zt_b_mode" = preset ] && [ "$_zt_b_valid" = 1 ] && [ "$_zt_b_delta" -gt 0 ] &&
+				{ [ "$_zt_initial_score" = null ] || [ "$_zt_b_pass" -gt "$_zt_initial_score" ]; }; then
 				_zt_best_id="$_zt_b_id"
 				_zt_best_name="$_zt_b_name"
 				_zt_best_ws="$_zt_b_ws"
@@ -1128,7 +1274,7 @@ _zt_restore_and_finalize() {
 		"$_zt_baseline_score" "$_zt_total_targets" \
 		"$_zt_best_id" "$_zt_best_name" "$_zt_best_ws" \
 		"$_zt_best_score" "$_zt_best_delta" "$_zt_best_avg" \
-		"true" "$_zt_sorted_tsv" || true
+		"$_zt_restored" "$_zt_sorted_tsv" || _zt_state=error
 
 	_zt_write_report_txt "$_zt_sorted_tsv" "$_zt_finished_at" || true
 
@@ -1145,7 +1291,7 @@ _zt_restore_and_finalize() {
 	if [ -n "$_zt_work_dir" ] && [ -d "$_zt_work_dir" ]; then
 		rm -rf "$_zt_work_dir"
 	fi
-	rm -f "$Z2_JOBS_DIR/test.cancel" "$Z2_JOBS_DIR/test.pid"
+	rm -f "$Z2_JOBS_DIR/test.cancel" "$Z2_JOBS_DIR/test.pid" "$Z2_JOBS_DIR/test.recover"
 	_zt_lock_release "$_zt_job_id"
 
 	if [ "$_zt_state" = "completed" ] && command -v z2_emit_event >/dev/null 2>&1; then
@@ -1167,6 +1313,15 @@ _zt_worker() {
 	_zt_custom_norm_file="$5"
 	_zt_started_at="$6"
 
+	unset Z2_LOCK_OWNER
+	export Z2_TESTER_INTERNAL=1
+	_zt_initial_score=null
+	_zt_error=""
+	_zt_restore_error=""
+	_zt_compare=1
+	if [ "$_zt_mode" = current ] || { [ "$_zt_mode" = custom ] && [ "$_zt_scope" = current ]; }; then
+		_zt_compare=0
+	fi
 	_zt_tmp_seq=0
 	_zt_row_seq=0
 	_zt_finalized=0
@@ -1192,6 +1347,12 @@ _zt_worker() {
 
 	trap '_zt_restore_and_finalize' EXIT
 	trap '_zt_on_signal' INT TERM HUP
+	: > "$Z2_JOBS_DIR/test.lock/ready" || return 1
+	if [ -f "$Z2_JOBS_DIR/test.cancel" ]; then
+		_zt_state=cancelled
+		_zt_restore_and_finalize
+		return 0
+	fi
 
 	# Snapshot original state before Step 0
 	if z2_nfqws2_pid >/dev/null 2>&1; then
@@ -1199,10 +1360,14 @@ _zt_worker() {
 	else
 		_zt_orig_running=0
 	fi
-	_zt_orig_mode="$(z2_uci_get main mode preset)"
-	_zt_orig_preset="$(z2_uci_get main preset general_ALT13)"
-	_zt_orig_ws="$(z2_uci_get flowseal youtube_ws disabled)"
-	_zt_snapshot_taken=1
+	_zt_cfg="${Z2_UCI_FILE:-$Z2_CONFIG_FILE}"
+	if [ "$_zt_orig_running" = 1 ] && [ -s "$Z2_RUN_DIR/active.uci" ]; then
+		_zt_cfg="$Z2_RUN_DIR/active.uci"
+	fi
+	_zt_orig_mode="$(Z2_UCI_FILE="$_zt_cfg" z2_uci_get main mode preset)"
+	_zt_orig_preset="$(Z2_UCI_FILE="$_zt_cfg" z2_uci_get main preset general_ALT13)"
+	_zt_orig_ws="$(Z2_UCI_FILE="$_zt_cfg" z2_uci_get flowseal youtube_ws disabled)"
+	if [ "$_zt_orig_mode" = expert ]; then _zt_orig_preset=custom; fi
 
 	_zt_build_targets "$_zt_mode" "$_zt_custom_norm_file" "$_zt_targets_file"
 	_zt_prefer_gv=0
@@ -1213,14 +1378,50 @@ _zt_worker() {
 	z2_is_uint "$_zt_total_targets" || _zt_total_targets=0
 
 	if [ "$_zt_total_targets" -eq 0 ]; then
+		_zt_error=no_targets
 		_zt_state="error"
 		_zt_restore_and_finalize
 		return 1
 	fi
 
+	# Measure the actual original service without a restart or config change.
+	if [ "$_zt_orig_running" = 1 ] || [ "$_zt_compare" = 0 ]; then
+		_zt_initial_pid="$(z2_nfqws2_pid 2>/dev/null || true)"
+		_zt_initial_file="$_zt_work_dir/initial.tsv"
+		_zt_write_state_json running true 0 0 1 "$_zt_orig_preset" "$_zt_orig_preset" "$_zt_orig_ws" \
+			0 "$_zt_total_targets" "" "" "" 0 0 0 false "$_zt_meta_tsv"
+		if ! _zt_error="$(z2_runtime_check)"; then
+			_zt_state=error
+		elif ! _zt_run_probes "$_zt_targets_file" "$_zt_initial_file" "$_zt_orig_preset" "$_zt_orig_ws"; then
+			_zt_state=cancelled
+		elif ! _zt_error="$(z2_runtime_check)" || [ "$(z2_nfqws2_pid)" != "$_zt_initial_pid" ]; then
+			_zt_error="${_zt_error:-pid_changed}"
+			_zt_state=error
+		else
+			_zt_initial_score="$_ZT_RP_PASSED"
+			if [ "$_zt_compare" = 0 ]; then
+				_zt_step=1
+				_zt_append_row "$_zt_orig_preset" "$_zt_orig_preset" "$_zt_orig_mode" "$_zt_orig_ws" \
+					0 1 "$_zt_initial_score" "$_zt_total_targets" 0 "$((_ZT_RP_SUM_MS / _zt_total_targets))" "" "$_zt_initial_file"
+				_zt_state=completed
+			fi
+		fi
+		if [ "$_zt_state" != running ]; then
+			_zt_restore_and_finalize
+			[ "$_zt_state" != error ]
+			return $?
+		fi
+	fi
+
 	_zt_build_candidates "$_zt_mode" "$_zt_scope" "$_zt_orig_mode" "$_zt_orig_preset" "$_zt_orig_ws" "$_zt_cands_file"
 	_zt_cand_count="$(awk 'NF > 0 { c++ } END { print c + 0 }' "$_zt_cands_file")"
 	z2_is_uint "$_zt_cand_count" || _zt_cand_count=0
+	if [ "$_zt_cand_count" -eq 0 ]; then
+		_zt_error=no_candidates
+		_zt_state=error
+		_zt_restore_and_finalize
+		return 1
+	fi
 	_zt_total_steps=$((1 + _zt_cand_count))
 
 	# Step 0: baseline (no bypass)
@@ -1239,8 +1440,18 @@ _zt_worker() {
 		"" "" "" "0" "0" "0" \
 		"false" "$_zt_meta_tsv"
 
-	Z2_SUPPRESS_INIT_EVENT=1 "$Z2_INIT_SCRIPT" stop >/dev/null 2>&1 || true
-	_zt_settle
+	if ! printf '%s %s\n' "$_zt_orig_running" "$_zt_job_id" | _zt_write_atomic "$Z2_JOBS_DIR/test.recover"; then
+		_zt_state=error
+		_zt_error=snapshot_failed
+		_zt_restore_and_finalize
+		return 1
+	fi
+	_zt_snapshot_taken=1
+	if ! _zt_error="$(_zt_stop_checked)"; then
+		_zt_state=error
+		_zt_restore_and_finalize
+		return 1
+	fi
 
 	_zt_base_tfile="$_zt_work_dir/targets_0.tsv"
 	if ! _zt_run_probes "$_zt_targets_file" "$_zt_base_tfile" "baseline" ""; then
@@ -1288,51 +1499,25 @@ _zt_worker() {
 			"" "" "" "0" "0" "0" \
 			"false" "$_zt_meta_tsv"
 
-		z2_uci_set main mode "$_zt_c_mode" >/dev/null 2>&1 || true
-		if [ "$_zt_c_mode" = "preset" ]; then
-			z2_uci_set main preset "$_zt_c_id" >/dev/null 2>&1 || true
+		if ! _zt_error="$(_zt_start_candidate)"; then
+			_zt_state=error
+			_zt_append_row "$_zt_c_id" "$_zt_c_name" "$_zt_c_mode" "$_zt_c_ws" \
+				0 0 0 "$_zt_total_targets" 0 0 "$_zt_error" ""
+			break
 		fi
-		if [ -n "$_zt_c_ws" ]; then
-			z2_uci_set flowseal youtube_ws "$_zt_c_ws" >/dev/null 2>&1 || true
-		fi
-		z2_uci_commit >/dev/null 2>&1 || true
-
-		_zt_tmp_args="$_zt_work_dir/args_${_zt_cand_idx}.conf"
-		_zt_tmp_ports="$_zt_work_dir/ports_${_zt_cand_idx}.env"
-		_zt_valid_ok=1
-		if ! z2_prepare_lists "$Z2_RUN_DIR/lists" >/dev/null 2>&1; then
-			_zt_valid_ok=0
-		elif ! z2_render "$_zt_tmp_args" "$_zt_tmp_ports" >/dev/null 2>&1; then
-			_zt_valid_ok=0
-		elif ! z2_validate "$_zt_tmp_args" "$_zt_tmp_ports" >/dev/null 2>&1; then
-			_zt_valid_ok=0
-		fi
-
-		if [ "$_zt_valid_ok" -eq 0 ]; then
-			rm -f "$_zt_tmp_args" "$_zt_tmp_ports"
-			_zt_append_row \
-				"$_zt_c_id" "$_zt_c_name" "$_zt_c_mode" "$_zt_c_ws" \
-				"0" "0" \
-				"0" "$_zt_total_targets" "$((0 - _zt_baseline_score))" "0" \
-				"validation_failed" "" "0"
-			_zt_write_state_json \
-				"running" "true" "0" \
-				"$_zt_step" "$_zt_total_steps" \
-				"$_zt_c_name" "$_zt_c_id" "$_zt_c_ws" \
-				"$_zt_baseline_score" "$_zt_total_targets" \
-				"" "" "" "0" "0" "0" \
-				"false" "$_zt_meta_tsv"
-			continue
-		fi
-
-		mv -f "$_zt_tmp_args" "$Z2_RUN_DIR/args.conf"
-		mv -f "$_zt_tmp_ports" "$Z2_RUN_DIR/ports.env"
-		Z2_SUPPRESS_INIT_EVENT=1 "$Z2_INIT_SCRIPT" restart >/dev/null 2>&1 || true
-		_zt_settle
-
+		_zt_candidate_pid="$(z2_nfqws2_pid 2>/dev/null || true)"
 		_zt_cand_tfile="$_zt_work_dir/targets_${_zt_cand_idx}.tsv"
 		if ! _zt_run_probes "$_zt_targets_file" "$_zt_cand_tfile" "$_zt_c_id" "$_zt_c_ws"; then
 			_zt_state="cancelled"
+			break
+		fi
+
+		if ! _zt_error="$(Z2_RUN_DIR="$_zt_work_dir/runtime" z2_runtime_check)" ||
+			[ "$(z2_nfqws2_pid 2>/dev/null)" != "$_zt_candidate_pid" ]; then
+			_zt_state=error
+			_zt_error="${_zt_error:-pid_changed}"
+			_zt_append_row "$_zt_c_id" "$_zt_c_name" "$_zt_c_mode" "$_zt_c_ws" \
+				0 0 0 "$_zt_total_targets" 0 0 "$_zt_error" ""
 			break
 		fi
 
@@ -1362,12 +1547,42 @@ _zt_worker() {
 			"false" "$_zt_meta_tsv"
 	done < "$_zt_cands_file"
 
+	if [ "$_zt_state" = "running" ] && [ -f "$Z2_JOBS_DIR/test.cancel" ]; then
+		_zt_state=cancelled
+	fi
 	if [ "$_zt_state" = "running" ]; then
 		_zt_state="completed"
 		_zt_step="$_zt_total_steps"
 	fi
 	_zt_restore_and_finalize
-	return 0
+	[ "$_zt_state" != error ]
+}
+
+# Wait only for this job. BusyBox ash keeps the original $$ in subshells,
+# so use $! for the actual worker and a new ctl process to acquire the
+# recovery lock with a live PID after an uncatchable signal.
+_zt_supervise() {
+	unset Z2_LOCK_OWNER Z2_TESTER_INTERNAL
+	(
+		# The parent publishes our PID before allowing any service changes.
+		_zt_wait=0
+		while [ "$(cat "$Z2_JOBS_DIR/test.lock/pid" 2>/dev/null)" = "$$" ]; do
+			[ "$_zt_wait" -lt 20 ] && kill -0 "$$" 2>/dev/null || exit 1
+			_zt_sleep_short
+			_zt_wait=$((_zt_wait + 1))
+		done
+		[ "$(cat "$Z2_JOBS_DIR/test.lock/job" 2>/dev/null)" = "$_zt_job_id" ] || exit 1
+		_zt_worker "$@"
+	) &
+	_zt_child=$!
+	printf '%s\n' "$_zt_child" | _zt_write_atomic "$Z2_JOBS_DIR/test.pid" || {
+		kill -TERM "$_zt_child" 2>/dev/null || true
+		return 1
+	}
+	wait "$_zt_child" 2>/dev/null || true
+	if [ "$(cat "$Z2_JOBS_DIR/test.lock/job" 2>/dev/null)" = "$_zt_job_id" ]; then
+		Z2_RECOVER_TEST_JOB="$_zt_job_id" sh "$0" test status --json
+	fi
 }
 
 z2_test_start() {
@@ -1501,46 +1716,44 @@ z2_test_start() {
 		return 1
 	fi
 
-	rm -f "$Z2_JOBS_DIR/test.cancel"
+	rm -f "$Z2_JOBS_DIR/test.cancel" "$Z2_JOBS_DIR/test.pid" "$Z2_JOBS_DIR/best.env" "$Z2_JOBS_DIR/test.report.txt"
 	_zt_write_state_json \
 		"running" "true" "0" \
 		"0" "1" \
 		"Starting..." "" "" \
 		"0" "0" \
 		"" "" "" "0" "0" "0" \
-		"false" ""
+		"false" "" || {
+			_zt_lock_release "$_zt_job_id"
+			printf '{"ok":false,"error":"state_write_failed"}\n'
+			return 1
+		}
 
+	# Keep the common lock until the worker PID has been published. The
+	# test reservation then protects the service through restoration.
 	if [ "$_zt_st_bg" -eq 1 ]; then
-		(
-			_zt_worker "$_zt_job_id" "$_zt_st_mode" "$_zt_st_timeout" "$_zt_st_scope" "$_zt_custom_norm" "$_zt_st_ts"
-		) </dev/null >/dev/null 2>&1 &
-		_zt_bg_pid=$!
-		printf '%s\n' "$_zt_bg_pid" > "$Z2_JOBS_DIR/test.pid"
-		_zt_ldir="$(_zt_lock_dir)"
-		if [ -f "$_zt_ldir/job" ]; then
-			_zt_cur_job="$(awk 'NR == 1 { gsub(/\r/, ""); print; exit }' "$_zt_ldir/job" 2>/dev/null || true)"
-			if [ "$_zt_cur_job" = "$_zt_job_id" ]; then
-				printf '%s\n' "$_zt_bg_pid" > "$_zt_ldir/pid"
-			fi
-		fi
-
+		_zt_supervise "$_zt_job_id" "$_zt_st_mode" "$_zt_st_timeout" "$_zt_st_scope" "$_zt_custom_norm" "$_zt_st_ts" \
+			</dev/null >/dev/null 2>&1 &
+		_zt_monitor=$!
 		_zt_wait=0
-		while [ "$_zt_wait" -lt 20 ]; do
-			if [ -f "$Z2_JOBS_DIR/test.lock/pid" ] && [ -f "$Z2_JOBS_DIR/test.state.json" ]; then
-				break
-			fi
-			if ! kill -0 "$_zt_bg_pid" 2>/dev/null; then
-				break
-			fi
+		while [ ! -s "$Z2_JOBS_DIR/test.pid" ] && kill -0 "$_zt_monitor" 2>/dev/null && [ "$_zt_wait" -lt 20 ]; do
 			_zt_sleep_short
 			_zt_wait=$((_zt_wait + 1))
 		done
-
+		_zt_bg_pid="$(cat "$Z2_JOBS_DIR/test.pid" 2>/dev/null || true)"
+		if ! z2_is_uint "$_zt_bg_pid" || ! kill -0 "$_zt_bg_pid" 2>/dev/null ||
+			! printf '%s\n' "$_zt_bg_pid" | _zt_write_atomic "$Z2_JOBS_DIR/test.lock/pid"; then
+			_zt_lock_release "$_zt_job_id"
+			printf '{"ok":false,"error":"worker_start_failed"}\n'
+			return 1
+		fi
+		z2_lock_release
 		printf '{"ok":true,"started":true,"job_id":"%s","pid":%s,"mode":"%s"}\n' \
 			"$(z2_json_escape "$_zt_job_id")" "$_zt_bg_pid" "$(z2_json_escape "$_zt_st_mode")"
 		return 0
 	fi
 
+	z2_lock_release
 	_zt_worker "$_zt_job_id" "$_zt_st_mode" "$_zt_st_timeout" "$_zt_st_scope" "$_zt_custom_norm" "$_zt_st_ts"
 	_zt_rc=$?
 	if [ "$_zt_st_json" -eq 1 ]; then
@@ -1566,18 +1779,9 @@ z2_test_status() {
 		return 0
 	fi
 
-	# If state says running but lock/pid is no longer alive, mark as error
-	if awk 'index($0, "\"state\":\"running\"") > 0 { found = 1 } END { exit (found ? 0 : 1) }' "$_zt_ss_file"; then
-		if ! z2_test_is_running; then
-			_zt_ss_now="$(_zt_now_sec)"
-			Z2_ZT_NOW="$_zt_ss_now" awk '{
-				ln = $0
-				sub(/"state":"running"/, "\"state\":\"error\"", ln)
-				sub(/"is_running":true/, "\"is_running\":false", ln)
-				sub(/"finished_at":0/, "\"finished_at\":" ENVIRON["Z2_ZT_NOW"], ln)
-				print ln
-			}' "$_zt_ss_file" | _zt_write_atomic "$_zt_ss_file" || true
-		fi
+	# Re-check under the writer lock; another job may have started since the read.
+	if grep -q '"state":"running"' "$_zt_ss_file" && ! z2_test_is_running; then
+		if z2_lock_acquire 3 2>/dev/null; then z2_lock_release; fi
 	fi
 
 	if [ "$_zt_ss_json" -eq 1 ]; then
@@ -1618,7 +1822,10 @@ z2_test_status() {
 		bscore = get_num(buf, "best_score")
 		printf "State: %s (mode=%s, step=%s/%s)\n", st, mode, step, tot
 		if (st == "running" && cur != "") printf "Current: %s\n", cur
-		if (tcnt + 0 > 0) printf "Baseline: %s/%s\n", base, tcnt
+		if (tcnt + 0 > 0 && index(buf, "\"is_baseline\":true")) printf "Baseline: %s/%s\n", base, tcnt
+		if (!index(buf, "\"initial_score\":null")) printf "Initial: %s/%s\n", get_num(buf, "initial_score"), tcnt
+		if (get_str(buf, "error") != "") printf "Error: %s\n", get_str(buf, "error")
+		if (get_str(buf, "restore_error") != "") printf "Restore: %s\n", get_str(buf, "restore_error")
 		if (best != "") {
 			printf "Best: %s", best
 			if (bws != "") printf " (youtube_ws=%s)", bws
@@ -1635,41 +1842,22 @@ z2_test_stop() {
 	mkdir -p "$Z2_JOBS_DIR" || return 1
 	: > "$Z2_JOBS_DIR/test.cancel"
 
-	_zt_sp_pids=""
-	for _zt_sp_pf in "$Z2_JOBS_DIR/test.pid" "$Z2_JOBS_DIR/test.lock/pid"; do
-		[ -r "$_zt_sp_pf" ] || continue
-		_zt_sp_p="$(awk 'NR == 1 { gsub(/\r/, ""); print $1; exit }' "$_zt_sp_pf" 2>/dev/null || true)"
-		z2_is_uint "$_zt_sp_p" && [ "$_zt_sp_p" -gt 0 ] || continue
-		case " $_zt_sp_pids " in
-			*" $_zt_sp_p "*) ;;
-			*) _zt_sp_pids="${_zt_sp_pids:+$_zt_sp_pids }$_zt_sp_p" ;;
-		esac
-	done
-
-	_zt_sp_sent=0
-	for _zt_sp_p in $_zt_sp_pids; do
-		if kill -0 "$_zt_sp_p" 2>/dev/null; then
-			kill -TERM "$_zt_sp_p" 2>/dev/null || true
-			_zt_sp_sent=1
-		fi
-	done
-
-	if [ "$_zt_sp_sent" -eq 1 ]; then
+	if z2_test_is_running; then
+		if [ -f "$Z2_JOBS_DIR/test.lock/ready" ]; then kill -TERM "$_zt_lpid" 2>/dev/null || true; fi
 		_zt_sp_wait=0
-		while [ "$_zt_sp_wait" -lt 20 ]; do
-			_zt_sp_alive=0
-			for _zt_sp_p in $_zt_sp_pids; do
-				if kill -0 "$_zt_sp_p" 2>/dev/null; then
-					_zt_sp_alive=1
-					break
-				fi
-			done
-			[ "$_zt_sp_alive" -eq 0 ] && break
+		while [ "$_zt_sp_wait" -lt 20 ] && z2_test_is_running; do
 			_zt_sleep_short
 			_zt_sp_wait=$((_zt_sp_wait + 1))
 		done
-	else
-		z2_test_is_running >/dev/null 2>&1 || true
+	fi
+	if z2_test_is_running; then
+		printf '{"ok":false,"stopped":false,"error":"stopping"}\n'
+		return 1
+	fi
+	z2_test_status --json >/dev/null
+	if grep -q '"restored":false' "$Z2_JOBS_DIR/test.state.json" 2>/dev/null; then
+		printf '{"ok":false,"stopped":true,"error":"restoration_failed"}\n'
+		return 1
 	fi
 
 	if [ "$_zt_sp_json" -eq 1 ]; then
@@ -1688,7 +1876,7 @@ z2_test_report() {
 	return 1
 }
 
-z2_test_apply() {
+z2_test_apply() (
 	_zt_ap_preset="${1:-}"
 	_zt_ap_ws="${2:-}"
 
@@ -1700,21 +1888,30 @@ z2_test_apply() {
 		printf 'tester.sh: preset not found: %s\n' "$_zt_ap_preset" >&2
 		return 1
 	fi
-	if [ -n "$_zt_ap_ws" ] && ! _zt_valid_ws "$_zt_ap_ws"; then
-		printf 'tester.sh: invalid youtube_ws: %s\n' "$_zt_ap_ws" >&2
+	# Only a verified winner may be applied through this command. In
+	# particular, omitting youtube_ws must keep the measured variant.
+	_zt_ap_best="$Z2_JOBS_DIR/best.env"
+	if ! grep -Fxq "BEST_PRESET=$(z2_sh_quote "$_zt_ap_preset")" "$_zt_ap_best" 2>/dev/null; then
+		printf 'tester.sh: no verified winner matching this preset\n' >&2
+		return 1
+	fi
+	_zt_ap_measured="$(awk -F"'" '/^BEST_YOUTUBE_WS=/ {print $2; exit}' "$_zt_ap_best")"
+	[ -n "$_zt_ap_ws" ] || _zt_ap_ws="$_zt_ap_measured"
+	if ! _zt_valid_ws "$_zt_ap_ws" || [ "$_zt_ap_ws" != "$_zt_ap_measured" ]; then
+		printf 'tester.sh: youtube_ws does not match the measured result\n' >&2
 		return 1
 	fi
 
-	z2_uci_set main mode preset || return 1
-	z2_uci_set main preset "$_zt_ap_preset" || return 1
-	if [ -n "$_zt_ap_ws" ]; then
-		z2_uci_set flowseal youtube_ws "$_zt_ap_ws" || return 1
-	fi
-	z2_uci_commit || return 1
-
-	if command -v cmd_apply >/dev/null 2>&1; then
-		cmd_apply --reason tester
-		return $?
-	fi
-	zapret2-ctl apply --reason tester
-}
+	_zt_ap_tmp="$(mktemp -d "$Z2_RUN_DIR/winner.XXXXXX")" || return 1
+	trap 'rm -rf "$_zt_ap_tmp"' EXIT
+	cp "$(_z2_cfg_src)" "$_zt_ap_tmp/config" || return 1
+	(
+		Z2_UCI_FILE="$_zt_ap_tmp/config"
+		z2_uci_set main mode preset &&
+			z2_uci_set main preset "$_zt_ap_preset" &&
+			z2_uci_set flowseal youtube_ws "$_zt_ap_ws"
+	) || return 1
+	_z2_pack_sources "$Z2_ETC_DIR" "$_zt_ap_tmp/sources.tar.gz" &&
+		_z2_unpack_sources "$_zt_ap_tmp/sources.tar.gz" "$_zt_ap_tmp/sources" &&
+		_z2_transaction tester "$_zt_ap_tmp/sources" "$_zt_ap_tmp/config"
+)

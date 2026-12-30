@@ -286,38 +286,65 @@ def normalize_staged_text_files(dst_root: Path) -> int:
             continue
         raw = path.read_bytes()
         fixed = normalize_lf_bytes(raw)
+        # Preserve line breaks (including JS automatic semicolon insertion).
+        # Leave template literals and multiline strings untouched.
+        if rel_posix.startswith("www/luci-static/") and path.suffix in {".js", ".css"}:
+            if b"\x60" not in fixed and b"\\\n" not in fixed:
+                fixed = b"".join(
+                    line.strip() + b"\n" for line in fixed.splitlines()
+                    if line.strip() and not line.lstrip().startswith(b"//")
+                )
         if fixed != raw:
             path.write_bytes(fixed)
             normalized += 1
     return normalized
 
 
+# Shared with opkg. Upgrades leave the enable symlinks untouched and restart
+# only a running service. Image assembly must not start a host service.
+CORE_SETUP = """#!/bin/sh
+[ -n "${IPKG_INSTROOT:-}" ] && exit 0
+sh /etc/uci-defaults/90-zapret2-wrt || exit 1
+svc=/etc/init.d/zapret2-wrt
+if [ "${PKG_UPGRADE:-0}" = 1 ]; then
+    if pidof nfqws2 >/dev/null 2>&1; then
+        "$svc" restart || exit 1
+    fi
+else
+    "$svc" enable || exit 1
+    [ ! -S /var/run/ubus/ubus.sock ] || "$svc" start || exit 1
+fi
+exit 0
+"""
+
+CORE_REMOVE = """#!/bin/sh
+[ -n "${IPKG_INSTROOT:-}" ] && exit 0
+[ "${PKG_UPGRADE:-0}" = 1 ] && exit 0
+[ "${1:-}" = upgrade ] && exit 0
+. /usr/share/zapret2-wrt/lib/common.sh
+z2_lock_acquire || exit 1
+trap z2_lock_release EXIT
+/etc/init.d/zapret2-wrt stop >/dev/null 2>&1 || true
+/etc/init.d/zapret2-wrt disable || exit 1
+nft delete table inet zapret2_wrt >/dev/null 2>&1 || true
+cron=/etc/crontabs/root
+if [ -f "$cron" ] && grep -Eq '# zapret2-wrt-(watchdog|autoupdate)$' "$cron"; then
+    sed -i -e '/# zapret2-wrt-watchdog$/d' -e '/# zapret2-wrt-autoupdate$/d' "$cron" || exit 1
+    /etc/init.d/cron reload >/dev/null 2>&1 || true
+fi
+exit 0
+"""
+
+
 def write_lifecycle_scripts(scripts_dir: Path) -> tuple[Path, Path, Path]:
-    """Generate APK post-install, post-upgrade, and pre-deinstall scripts with LF endings."""
+    """Generate package scripts and use the same upgrade flag as opkg."""
     scripts_dir.mkdir(parents=True, exist_ok=True)
     post_install = scripts_dir / "post-install"
     post_upgrade = scripts_dir / "post-upgrade"
     pre_deinstall = scripts_dir / "pre-deinstall"
-
-    install_script = (
-        "#!/bin/sh\n"
-        "[ -x /etc/uci-defaults/90-zapret2-wrt ] && sh /etc/uci-defaults/90-zapret2-wrt\n"
-        "exit 0\n"
-    )
-    write_lf_file(post_install, install_script)
-    write_lf_file(post_upgrade, install_script)
-    write_lf_file(
-        pre_deinstall,
-        "#!/bin/sh\n"
-        "if [ -x /etc/init.d/zapret2-wrt ]; then\n"
-        "    /etc/init.d/zapret2-wrt stop >/dev/null 2>&1 || true\n"
-        "    /etc/init.d/zapret2-wrt disable >/dev/null 2>&1 || true\n"
-        "fi\n"
-        "if command -v nft >/dev/null 2>&1; then\n"
-        "    nft delete table inet zapret2_wrt >/dev/null 2>&1 || true\n"
-        "fi\n"
-        "exit 0\n",
-    )
+    write_lf_file(post_install, CORE_SETUP)
+    write_lf_file(post_upgrade, CORE_SETUP.replace("#!/bin/sh", "#!/bin/sh\nPKG_UPGRADE=1"))
+    write_lf_file(pre_deinstall, CORE_REMOVE)
     return post_install, post_upgrade, pre_deinstall
 
 
@@ -457,7 +484,7 @@ def build_docker_script(
             f"OUT_FILE={shlex.quote('/out/' + out_filename)}",
             'rm -f "$OUT_FILE"',
             "",
-            "apk mkpkg \\",
+            "apk mkpkg --compression deflate:9 \\",
             f"    --info {shlex.quote('name:' + package)} \\",
             f"    --info {shlex.quote('version:' + version)} \\",
             f"    --info {shlex.quote('arch:' + arch)} \\",

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -256,6 +257,8 @@ def render_preset(
         raise ValueError(f"Invalid qnum {qnum!r}; expected non-negative int or None")
 
     preset = parse_preset_text(preset_text)
+    if not preset["profiles"]:
+        raise ValueError("preset contains no profiles")
 
     lua_dir_clean = lua_dir.rstrip("/")
     lists_dir_clean = lists_dir.rstrip("/")
@@ -388,6 +391,8 @@ def render_preset(
             args_list.append("--new")
         args_list.extend(block)
 
+    if any(re.search(r"\{\{\w+\}\}", line) for line in args_list):
+        raise ValueError("unresolved placeholder")
     args_conf = "\n".join(args_list) + ("\n" if args_list else "")
 
     tcp_sources: list[str | list[str]] = [preset["ports_tcp"]]
